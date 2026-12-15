@@ -1,0 +1,81 @@
+name: "servermail-server"
+arch: "amd64"
+platform: "linux"
+version: "2.0.0"
+section: "mail"
+priority: "optional"
+maintainer: "ServerMail"
+description: "ServerMail Server — Gestión de servidores de correo. Dominios, cuentas, buzones, alias y seguridad desde un único panel."
+license: "AGPL-3.0-only"
+replaces:
+  - servermail
+provides:
+  - servermail
+conflicts:
+  - servermail
+
+depends:
+  - postfix
+  - postfix-mysql
+  - dovecot-core
+  - dovecot-imapd
+  - dovecot-pop3d
+  - dovecot-lmtpd
+  - dovecot-mysql
+  - dovecot-sieve
+  - dovecot-managesieved
+  - rspamd
+  - redis-server
+  - nginx
+  - mariadb-server
+  - certbot
+  - python3-certbot-nginx
+  - nftables
+  - ssl-cert
+  - rsync
+
+recommends:
+  - fail2ban
+
+contents:
+  - src: ./bin/servermail-server
+    dst: /usr/local/bin/servermail-server
+    file_info:
+      mode: 0755
+  - src: ./bin/servermail-agent
+    dst: /usr/local/bin/servermail-agent
+    file_info:
+      mode: 0755
+  - src: ./bin/servermail
+    dst: /usr/local/bin/servermail
+    file_info:
+      mode: 0755
+  - src: ./migrations/001_init.sql
+    dst: /usr/share/servermail/migrations/001_init.sql
+    file_info:
+      mode: 0644
+  - src: ./idiomas/es.conf
+    dst: /usr/share/servermail/idiomas/es.conf
+    file_info:
+      mode: 0644
+  - src: ./idiomas/en.conf
+    dst: /usr/share/servermail/idiomas/en.conf
+    file_info:
+      mode: 0644
+  - src: ./packaging/apt/servermail.gpg
+    dst: /usr/share/servermail/apt/servermail.gpg
+    file_info:
+      mode: 0644
+  - src: ./packaging/templates/
+    dst: /usr/share/servermail/templates/
+  - src: ./packaging/systemd/servermail-agent.service
+    dst: /etc/systemd/system/servermail-agent.service
+    file_info:
+      mode: 0644
+  - src: ./packaging/systemd/servermail-server.service
+    dst: /etc/systemd/system/servermail-server.service
+    file_info:
+      mode: 0644
+
+scripts:
+  postinstall: ./packaging/scripts/postinstall.sh

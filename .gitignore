@@ -1,0 +1,30 @@
+# Binaries & build outputs
+/bin/
+/dist/
+/servermail-agent
+/servermail-server
+/servermail
+*.deb
+*.rpm
+*.tar.gz
+*.tar.zst
+
+# Desktop / Tauri build artifacts
+desktop/node_modules/
+desktop/src-tauri/target/
+
+# Runtime / local dev sockets & configs
+.secrets/
+*.sock
+.env
+.env.local
+servermail-credentials.txt
+
+# Editor / OS
+.idea/
+.vscode/
+.DS_Store
+*.swp
+
+# Go test coverage
+coverage.out

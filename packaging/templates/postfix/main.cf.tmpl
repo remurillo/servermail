@@ -1,0 +1,59 @@
+# ServerMail — Postfix main.cf base (v0.1)
+compatibility_level = 3.6
+
+myhostname = __HOSTNAME__
+mydomain = __DOMAIN__
+myorigin = $myhostname
+inet_interfaces = all
+inet_protocols = ipv4
+mydestination = localhost
+relayhost =
+
+# Buzones virtuales (MariaDB) y entrega por Dovecot LMTP
+virtual_mailbox_domains = proxy:mysql:/etc/postfix/sql/mysql-virtual-mailbox-domains.cf
+virtual_mailbox_maps = proxy:mysql:/etc/postfix/sql/mysql-virtual-mailbox-maps.cf
+virtual_alias_maps = proxy:mysql:/etc/postfix/sql/mysql-virtual-alias-maps.cf
+smtpd_sender_login_maps = proxy:mysql:/etc/postfix/sql/mysql-sender-login-maps.cf
+sender_bcc_maps = proxy:mysql:/etc/postfix/sql/mysql-sender-bcc-maps.cf
+recipient_bcc_maps = proxy:mysql:/etc/postfix/sql/mysql-recipient-bcc-maps.cf
+transport_maps = proxy:mysql:/etc/postfix/sql/mysql-transport-maps.cf
+virtual_transport = lmtp:unix:private/dovecot-lmtp
+
+# Autenticación SASL vía Dovecot
+smtpd_sasl_type = dovecot
+smtpd_sasl_path = private/auth
+smtpd_sasl_auth_enable = yes
+smtpd_sasl_security_options = noanonymous, noplaintext
+smtpd_sasl_tls_security_options = noanonymous
+broken_sasl_auth_clients = yes
+
+# TLS + SNI multi-dominio (regenerado automáticamente por servermail-agent)
+smtpd_tls_security_level = may
+smtpd_tls_auth_only = yes
+smtpd_tls_cert_file = /etc/ssl/certs/ssl-cert-snakeoil.pem
+smtpd_tls_key_file = /etc/ssl/private/ssl-cert-snakeoil.key
+tls_server_sni_maps = hash:/etc/postfix/vmail_ssl.map
+smtp_tls_security_level = may
+smtp_tls_CApath = /etc/ssl/certs
+smtpd_tls_mandatory_protocols = !SSLv2, !SSLv3, !TLSv1, !TLSv1.1
+smtp_tls_mandatory_protocols = !SSLv2, !SSLv3, !TLSv1, !TLSv1.1
+
+# Integración Milter con Rspamd (DKIM + Antispam + DMARC/SPF)
+smtpd_milters = inet:127.0.0.1:11332
+non_smtpd_milters = inet:127.0.0.1:11332
+milter_protocol = 6
+milter_mail_macros = i {mail_addr} {client_addr} {client_name} {auth_authen}
+milter_default_action = accept
+
+# Restricciones SMTP saneadas
+smtpd_helo_required = yes
+disable_vrfy_command = yes
+smtpd_recipient_restrictions =
+    permit_mynetworks,
+    permit_sasl_authenticated,
+    reject_non_fqdn_recipient,
+    reject_unknown_recipient_domain,
+    reject_unauth_destination
+
+message_size_limit = 52428800
+mailbox_size_limit = 0

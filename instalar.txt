@@ -1,0 +1,58 @@
+ServerMail v2.0.0 — Guía rápida de instalación
+==============================================
+
+A) SERVIDOR (VPS Debian 12/13, Ubuntu 22.04/24.04/26.04 o Fedora 44/45)
+-----------------------------------------------------------------------
+
+Método recomendado (instalador automático con repositorio APT / DNF firmado):
+
+   curl -fsSL https://servermail.es/install.sh | sudo bash -s -- --server
+
+Instalación manual desde paquete local (.deb en Debian / Ubuntu):
+
+1. (Opcional en VPS de 1 GB RAM) Añadir 1 GB de swap para evitar picos durante apt/MariaDB:
+   fallocate -l 1G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile
+   # Para hacerlo persistente tras reiniciar:
+   # echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
+
+2. Establecer el hostname principal del servidor de correo (ej. mail.tudominio.com):
+   sudo hostnamectl set-hostname mail.tudominio.com
+
+3. Subir e instalar el paquete .deb en modo no interactivo:
+   scp dist/servermail-server_2.0.0_amd64.deb root@IP_VPS:/tmp/
+   ssh root@IP_VPS "apt update && DEBIAN_FRONTEND=noninteractive apt install -y /tmp/servermail-server_2.0.0_amd64.deb && rm -f /tmp/servermail-server_2.0.0_amd64.deb"
+
+   (En Fedora / sistemas RPM: subir dist/servermail-server-2.0.0-1.x86_64.rpm e instalar con `dnf install -y /tmp/servermail-server-2.0.0-1.x86_64.rpm`.)
+
+4. Consultar las credenciales iniciales generadas:
+   cat /root/servermail-credentials.txt
+
+5. Primer acceso al panel:
+   - Abre https://mail.tudominio.com/servermail/ (o http://IP_VPS/servermail/ antes de emitir SSL).
+   - Inicia sesión con 'admin' y la contraseña generada.
+   - Revisa la pestaña "Salud & Servicios" (CPU, RAM, disco, actualizaciones APT/DNF y servicios en verde).
+   - Activa el 2FA (TOTP) desde Ajustes o Seguridad.
+   - Pulsa "+ Nuevo" para añadir tu dominio, copia los registros DNS (o sincronízalos vía API DNS), comprueba DNS y pulsa "Emitir SSL y activar".
+   - (Opcional) Activa Roundcube, SOGo o SnappyMail en Ajustes -> Webmail y elige el motor por dominio.
+
+B) APP DE ESCRITORIO (Opcional · PC Linux)
+------------------------------------------
+
+Instalador oficial (repositorio APT / DNF firmado):
+
+   curl -fsSL https://servermail.es/install.sh | sudo bash -s -- --desktop
+
+O desde paquete local:
+
+   sudo apt install -y ./dist/servermail-desktop_2.0.0_amd64.deb      # Debian / Ubuntu
+   sudo dnf install -y ./dist/servermail-desktop-2.0.0-1.x86_64.rpm   # Fedora
+
+C) COMANDOS DE EMERGENCIA EN EL SERVIDOR (CLI servermail)
+---------------------------------------------------------
+
+   servermail auth reset-2fa admin                 # Desactivar 2FA de una cuenta en caso de pérdida del móvil
+   servermail shield status                        # Consultar estado del escudo nftables y bloqueo IP del panel
+   servermail shield unlock-panel                  # Desbloquear inmediatamente la restricción IP del panel web
+   servermail shield allow-ip <IP/CIDR>            # Añadir tu IP a la lista blanca del panel y SSH
+   servermail shield off                           # Desactivar por completo el escudo nftables y bloqueo del panel
+   servermail backup export --out /root/bkp.tar.gz # Backup completo (BD, buzones, DKIM y configs)

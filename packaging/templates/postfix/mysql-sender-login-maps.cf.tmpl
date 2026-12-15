@@ -1,0 +1,7 @@
+user = __DB_USER__
+password = __DB_PASS__
+hosts = 127.0.0.1
+dbname = __DB_NAME__
+query = SELECT email FROM mailboxes WHERE email = '%s' AND active = 1 AND enable_smtp = 1
+        UNION
+        SELECT forwarding FROM forwardings WHERE address = '%s' AND active = 1

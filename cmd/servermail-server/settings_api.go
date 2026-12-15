@@ -1,0 +1,203 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"net"
+	"net/http"
+	"strings"
+	"time"
+
+	"servermail.es/servermail/internal/agentproto"
+	"servermail.es/servermail/internal/auth"
+	"servermail.es/servermail/internal/config"
+	"servermail.es/servermail/internal/domain"
+	"servermail.es/servermail/internal/sysconfig"
+	"servermail.es/servermail/internal/syshealth"
+)
+
+func (a *serverApp) handleSettings(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	switch r.Method {
+	case http.MethodGet:
+		defaultQuota := "2048"
+		if a.db != nil {
+			if q, err := a.db.GetSetting(r.Context(), "default_user_quota_mb"); err == nil && q != "" {
+				defaultQuota = q
+			}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"server_hostname":       a.cfg.ServerHostname,
+			"public_ip":             a.cfg.PublicIP,
+			"base_path":             a.cfg.BasePath,
+			"default_user_quota_mb": defaultQuota,
+		})
+
+	case http.MethodPatch:
+		if claims.Role != domain.RoleGlobalAdmin {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "solo global_admin puede modificar ajustes"})
+			return
+		}
+		var body struct {
+			ServerHostname     *string `json:"server_hostname"`
+			PublicIP           *string `json:"public_ip"`
+			DefaultUserQuotaMB *string `json:"default_user_quota_mb"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+			return
+		}
+		if body.ServerHostname != nil {
+			h := strings.ToLower(strings.TrimSpace(*body.ServerHostname))
+			if h != "" {
+				if err := sysconfig.ValidateHostname(h); err != nil {
+					writeJSON(w, http.StatusBadRequest, map[string]string{"error": "hostname inválido"})
+					return
+				}
+				a.cfg.ServerHostname = h
+				if a.db != nil {
+					_ = a.db.SetSetting(r.Context(), "server_hostname", h)
+				}
+			}
+		}
+		if body.PublicIP != nil {
+			ip := strings.TrimSpace(*body.PublicIP)
+			if ip != "" && net.ParseIP(ip) == nil {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "IP pública inválida"})
+				return
+			}
+			a.cfg.PublicIP = ip
+			if a.db != nil {
+				_ = a.db.SetSetting(r.Context(), "public_ip", ip)
+			}
+		}
+		if body.DefaultUserQuotaMB != nil && a.db != nil {
+			_ = a.db.SetSetting(r.Context(), "default_user_quota_mb", strings.TrimSpace(*body.DefaultUserQuotaMB))
+		}
+		if a.configPath != "" {
+			_ = config.Save(a.configPath, a.cfg)
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":              true,
+			"server_hostname": a.cfg.ServerHostname,
+			"public_ip":       a.cfg.PublicIP,
+		})
+
+	default:
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	}
+}
+
+func (a *serverApp) handleServiceToggle(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if claims.Role != domain.RoleGlobalAdmin {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "solo global_admin puede activar/desactivar servicios"})
+		return
+	}
+	var body agentproto.ServiceTogglePayload
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+		return
+	}
+	if err := a.agentClient.Call(r.Context(), agentproto.ActionServiceToggle, body, nil); err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "service": body.Service, "enabled": body.Enabled})
+}
+
+func (a *serverApp) handleServiceReload(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if claims.Role != domain.RoleGlobalAdmin {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "solo global_admin puede recargar servicios"})
+		return
+	}
+	var body agentproto.ServiceReloadPayload
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || len(body.Services) == 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "indica los servicios a recargar"})
+		return
+	}
+	if err := a.agentClient.Call(r.Context(), agentproto.ActionServiceReload, body, nil); err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return
+	}
+	a.recordAudit(r.Context(), r, claims.Sub, "service.reload", strings.Join(body.Services, ","), nil)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "reloaded": body.Services})
+}
+
+func (a *serverApp) handleServiceRestart(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var body agentproto.ServiceRestartPayload
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || strings.TrimSpace(body.Service) == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "indica el servicio a reiniciar"})
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 40*time.Second)
+	defer cancel()
+	if err := a.agentClient.Call(ctx, agentproto.ActionServiceRestart, body, nil); err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return
+	}
+	a.recordAudit(r.Context(), r, claims.Sub, "service.restart", body.Service, nil)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "restarted": body.Service})
+}
+
+func (a *serverApp) handleSystemMetrics(w http.ResponseWriter, r *http.Request, _ *auth.Claims) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var m syshealth.SystemMetrics
+	if err := a.agentClient.Call(r.Context(), agentproto.ActionSystemMetrics, nil, &m); err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"metrics": m})
+}
+
+func (a *serverApp) handleSystemUpdatesApply(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
+	defer cancel()
+	var res agentproto.SystemUpdatesApplyResult
+	if err := a.agentClient.Call(ctx, agentproto.ActionSystemUpdatesApply, nil, &res); err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return
+	}
+	a.recordAudit(r.Context(), r, claims.Sub, "system.updates_apply", a.cfg.ServerHostname, map[string]bool{"ok": res.OK})
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (a *serverApp) handleSystemReboot(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var body struct {
+		Confirm bool `json:"confirm"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || !body.Confirm {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "confirmación requerida (confirm: true)"})
+		return
+	}
+	a.recordAudit(r.Context(), r, claims.Sub, "system.reboot", a.cfg.ServerHostname, nil)
+	if err := a.agentClient.Call(r.Context(), agentproto.ActionSystemReboot, nil, nil); err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":      true,
+		"message": "El servidor se reiniciará en 2 segundos. Espera ~30-60s antes de recargar el panel.",
+	})
+}

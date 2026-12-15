@@ -1,0 +1,73 @@
+name: "servermail-server"
+arch: "amd64"
+platform: "linux"
+version: "2.0.0"
+release: "1"
+section: "mail"
+priority: "optional"
+maintainer: "ServerMail"
+description: "ServerMail Server — Gestión de servidores de correo (Fedora / Rocky / AlmaLinux / RHEL)."
+license: "AGPL-3.0-only"
+replaces:
+  - servermail
+provides:
+  - servermail
+
+depends:
+  - postfix
+  - postfix-mysql
+  - dovecot
+  - dovecot-mysql
+  - dovecot-pigeonhole
+  - rspamd
+  - (valkey or redis)
+  - nginx
+  - mariadb-server
+  - certbot
+  - python3-certbot-nginx
+  - nftables
+  - rsync
+  - openssl
+  - cronie
+
+recommends:
+  - fail2ban
+
+contents:
+  - src: ./bin/servermail-server
+    dst: /usr/local/bin/servermail-server
+    file_info:
+      mode: 0755
+  - src: ./bin/servermail-agent
+    dst: /usr/local/bin/servermail-agent
+    file_info:
+      mode: 0755
+  - src: ./bin/servermail
+    dst: /usr/local/bin/servermail
+    file_info:
+      mode: 0755
+  - src: ./migrations/001_init.sql
+    dst: /usr/share/servermail/migrations/001_init.sql
+    file_info:
+      mode: 0644
+  - src: ./idiomas/es.conf
+    dst: /usr/share/servermail/idiomas/es.conf
+    file_info:
+      mode: 0644
+  - src: ./idiomas/en.conf
+    dst: /usr/share/servermail/idiomas/en.conf
+    file_info:
+      mode: 0644
+  - src: ./packaging/templates/
+    dst: /usr/share/servermail/templates/
+  - src: ./packaging/systemd/servermail-agent.service
+    dst: /etc/systemd/system/servermail-agent.service
+    file_info:
+      mode: 0644
+  - src: ./packaging/systemd/servermail-server.service
+    dst: /etc/systemd/system/servermail-server.service
+    file_info:
+      mode: 0644
+
+scripts:
+  postinstall: ./packaging/scripts/postinstall.sh

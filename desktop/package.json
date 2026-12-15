@@ -1,0 +1,15 @@
+{
+  "name": "servermail-desktop",
+  "private": true,
+  "version": "2.0.0",
+  "license": "AGPL-3.0-only",
+  "description": "ServerMail — Gestión de servidores de correo. Dominios, cuentas, buzones, alias y seguridad desde un único panel.",
+  "scripts": {
+    "tauri": "tauri",
+    "dev": "tauri dev",
+    "build": "tauri build"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.2.0"
+  }
+}

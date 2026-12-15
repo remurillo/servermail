@@ -1,0 +1,29 @@
+# ServerMail — Jails Fail2ban (correo, SSH, Nginx y panel web ServerMail)
+[sshd]
+enabled = true
+backend = systemd
+
+[postfix]
+enabled = true
+backend = systemd
+
+[postfix-sasl]
+enabled = true
+backend = systemd
+
+[dovecot]
+enabled = true
+backend = systemd
+
+[nginx-http-auth]
+enabled = true
+
+[servermail]
+enabled = true
+backend = systemd
+journalmatch = _SYSTEMD_UNIT=servermail-server.service
+port = http,https
+filter = servermail
+maxretry = 5
+findtime = 10m
+bantime = 1h

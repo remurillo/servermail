@@ -1,0 +1,19 @@
+[Unit]
+Description=ServerMail Web & API Server (Gestión de servidores de correo)
+After=network.target servermail-agent.service mariadb.service
+Requires=servermail-agent.service
+
+[Service]
+Type=simple
+User=servermail
+Group=servermail
+ExecStart=/usr/local/bin/servermail-server --config /etc/servermail/config.json
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

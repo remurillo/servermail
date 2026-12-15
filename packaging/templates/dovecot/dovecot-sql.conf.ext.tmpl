@@ -1,0 +1,20 @@
+driver = mysql
+connect = host=127.0.0.1 dbname=__DB_NAME__ user=__DB_USER__ password=__DB_PASS__
+default_pass_scheme = SSHA512
+
+password_query = \
+  SELECT email AS user, password_hash AS password \
+  FROM mailboxes \
+  WHERE email = '%u' AND active = 1 \
+    AND (('%s' = 'imap' AND enable_imap = 1) \
+      OR ('%s' = 'pop3' AND enable_pop3 = 1) \
+      OR ('%s' = 'smtp' AND enable_smtp = 1) \
+      OR ('%s' = 'lmtp') \
+      OR ('%s' = 'sieve' AND enable_sieve = 1))
+
+user_query = \
+  SELECT CONCAT(storage_base, '/', maildir) AS home, \
+         2000 AS uid, 2000 AS gid, \
+         CONCAT('*:bytes=', quota_mb * 1048576) AS quota_rule \
+  FROM mailboxes \
+  WHERE email = '%u' AND active = 1

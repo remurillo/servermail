@@ -1,0 +1,103 @@
+# ServerMail — Dovecot 2.4 configuración modular (Debian 13 Trixie+)
+protocols = imap pop3 lmtp sieve
+
+mail_driver = maildir
+mail_home = /var/vmail/%{user | domain | lower}/%{user | username | lower}
+mail_path = ~/Maildir
+mail_inbox_path = ~/Maildir
+mail_uid = vmail
+mail_gid = vmail
+first_valid_uid = 2000
+last_valid_uid = 2000
+
+# Cuotas en tiempo real (Dovecot 2.4 — driver count, respetando quota_storage_size por buzón desde MariaDB)
+mail_plugins {
+  quota = yes
+}
+
+protocol imap {
+  mail_plugins {
+    imap_quota = yes
+  }
+}
+
+quota "User quota" {
+  driver = count
+}
+quota_storage_size = 1G
+
+auth_mechanisms = plain login
+auth_allow_cleartext = no
+auth_username_format = %{user | lower}
+ssl = required
+
+protocol lmtp {
+  auth_username_format = %{user | lower}
+}
+ssl_min_protocol = TLSv1.2
+ssl_server_cert_file = /etc/ssl/certs/ssl-cert-snakeoil.pem
+ssl_server_key_file = /etc/ssl/private/ssl-cert-snakeoil.key
+
+# Autenticación MariaDB inline (Dovecot 2.4) compatible con {SSHA512} y migración iRedMail
+sql_driver = mysql
+
+mysql 127.0.0.1 {
+  user = __DB_USER__
+  password = __DB_PASS__
+  dbname = __DB_NAME__
+}
+
+passdb sql {
+  default_password_scheme = SSHA512
+  query = SELECT email AS user, password_hash AS password FROM mailboxes WHERE email = '%{user | lower}' AND active = 1 AND (('%{protocol}' = 'imap' AND enable_imap = 1) OR ('%{protocol}' = 'pop3' AND enable_pop3 = 1) OR ('%{protocol}' IN ('smtp', 'submission') AND enable_smtp = 1) OR ('%{protocol}' = 'lmtp') OR ('%{protocol}' IN ('sieve', 'managesieve') AND enable_sieve = 1))
+}
+
+userdb sql {
+  query = SELECT CONCAT(storage_base, '/', maildir) AS home, 2000 AS uid, 2000 AS gid, CONCAT(quota_mb, 'M') AS quota_storage_size FROM mailboxes WHERE email = '%{user | lower}' AND active = 1
+}
+
+# Sockets para Postfix (LMTP + SASL Auth)
+service lmtp {
+  unix_listener /var/spool/postfix/private/dovecot-lmtp {
+    mode = 0600
+    user = postfix
+    group = postfix
+  }
+}
+
+service auth {
+  unix_listener /var/spool/postfix/private/auth {
+    mode = 0660
+    user = postfix
+    group = postfix
+  }
+}
+
+# Carpetas estándar auto-creadas y suscritas en todos los clientes IMAP (RFC 6154)
+namespace inbox {
+  inbox = yes
+  mailbox Drafts {
+    auto = subscribe
+    special_use = \Drafts
+  }
+  mailbox Sent {
+    auto = subscribe
+    special_use = \Sent
+  }
+  mailbox Junk {
+    auto = subscribe
+    special_use = \Junk
+  }
+  mailbox Trash {
+    auto = subscribe
+    special_use = \Trash
+    quota_storage_extra = 100M
+  }
+  mailbox Archive {
+    auto = subscribe
+    special_use = \Archive
+  }
+}
+
+# SNI multi-dominio gestionado por servermail-agent (1 fichero por dominio)
+!include_try /etc/dovecot/servermail.d/*.conf

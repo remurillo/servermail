@@ -1,0 +1,63 @@
+name: Build ServerMail Desktop for Windows and macOS
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows-x64
+            runner: windows-2025
+            bundle: msi
+            artifact_path: desktop/src-tauri/target/release/bundle/msi/*.msi
+          - name: macos-arm64
+            runner: macos-15
+            bundle: dmg
+            artifact_path: desktop/src-tauri/target/release/bundle/dmg/*.dmg
+          - name: macos-x64
+            runner: macos-15-intel
+            bundle: dmg
+            artifact_path: desktop/src-tauri/target/release/bundle/dmg/*.dmg
+    runs-on: ${{ matrix.runner }}
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri -> target
+
+      - name: Install frontend dependencies
+        run: npm ci
+        working-directory: desktop
+
+      - name: Build installer
+        run: npm run build -- --bundles ${{ matrix.bundle }}
+        working-directory: desktop
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: servermail-desktop-${{ matrix.name }}-2.0.0
+          path: ${{ matrix.artifact_path }}
+          if-no-files-found: error
+          retention-days: 14
