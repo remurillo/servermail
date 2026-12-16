@@ -147,6 +147,7 @@ type Mailbox struct {
 	GreylistingOverride *bool          `json:"greylisting_override,omitempty"`
 	Throttle            ThrottleConfig `json:"throttle"`
 	InternalOnly        bool           `json:"internal_only"`
+	AutoSaveSent        bool           `json:"auto_save_sent"`
 	Services            ServiceFlags   `json:"services"`
 	Active              bool           `json:"active"`
 	LastLoginAt         *time.Time     `json:"last_login_at,omitempty"`

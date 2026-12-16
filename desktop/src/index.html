@@ -2795,7 +2795,7 @@
       </section>
 
       <footer class="card footer">
-        <span>ServerMail v2.0.0 — Gestión de servidores de correo · Dominios, cuentas, buzones, alias y seguridad desde un único panel.</span>
+        <span>ServerMail v2.1.0 — Gestión de servidores de correo · Dominios, cuentas, buzones, alias y seguridad desde un único panel.</span>
         <span id="agent-footer">Agente: —</span>
       </footer>
     </main>
@@ -2942,6 +2942,14 @@
         <div class="field" style="flex:1;min-width:220px"><label>Relay / Transport individual (vacío = hereda dominio)</label><input id="mp-transport" placeholder="smtp:[relay.externo.com]:587" /></div>
         <label style="display:flex;align-items:center;gap:6px;font-size:12.5px"><input id="mp-active" type="checkbox" style="width:auto" /> Cuenta activa</label>
         <label style="display:flex;align-items:center;gap:6px;font-size:12.5px"><input id="mp-internal" type="checkbox" style="width:auto" /> Solo correo interno</label>
+      </div>
+      <div class="card" style="background:var(--bg-elevated);display:flex;flex-direction:column;gap:6px">
+        <div style="font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase">Copia automática en Enviados (SMTP/PHP)</div>
+        <label style="display:flex;align-items:center;gap:6px;font-size:12.5px"><input id="mp-auto-sent" type="checkbox" style="width:auto" /> Guardar copia automática en Enviados (SMTP/PHP)</label>
+        <div style="font-size:11.5px;color:var(--muted);line-height:1.45">Guarda automáticamente en la carpeta <strong>Enviados (Sent)</strong>, ya marcados como leídos, los correos enviados desde esta dirección por sistemas externos (PHP, web, ERP, CRM, scripts SMTP), sin disparar vacaciones ni reenvíos.</div>
+        <div id="mp-auto-sent-warn" class="hidden" style="font-size:11.5px;line-height:1.45;padding:8px 10px;border-radius:8px;border:1px solid rgba(245,158,11,.45);background:rgba(245,158,11,.12);color:var(--amber)">
+          <strong>⚠ Aviso de duplicados:</strong> Si este buzón también se utiliza para enviar correos desde un cliente de correo (Thunderbird, Outlook, Apple Mail, Roundcube, etc.), los mensajes enviados desde ese cliente aparecerán <strong>duplicados en Enviados</strong> salvo que desactives la opción «Guardar copia en Enviados» en el propio cliente.
+        </div>
       </div>
       <div class="card" style="background:var(--bg-elevated);display:flex;flex-direction:column;gap:8px">
         <div style="font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase">Reenvío individual (Forwarding)</div>
@@ -4054,7 +4062,7 @@
         const barColor = pct >= 95 ? 'var(--red)' : (pct >= 80 ? 'var(--amber)' : 'var(--cyan)');
         const alertTag = pct >= 95 ? ' <span class="badge err">95%+</span>' : (pct >= 80 ? ' <span class="badge warn">80%+</span>' : '');
         return `<tr>
-          <td><strong class="mono">${escapeHtml(m.email)}</strong>${m.internal_only ? ' <span class="badge warn">interno</span>' : ''}</td>
+          <td><strong class="mono">${escapeHtml(m.email)}</strong>${m.internal_only ? ' <span class="badge warn">interno</span>' : ''}${m.auto_save_sent ? ' <span class="badge ok" title="Copia automática en Enviados (SMTP/PHP)">auto-enviados</span>' : ''}</td>
           <td>${escapeHtml(m.display_name || '—')}</td>
           <td>${usedMB} MB / ${m.quota_mb} MB (${pct}%)${alertTag} <div class="bar"><i style="width:${pct}%;background:${barColor}"></i></div></td>
           <td><span class="badge ${m.active ? 'ok' : 'warn'}">${m.active ? 'activo' : 'suspendido'}</span></td>
@@ -5855,6 +5863,9 @@
       document.getElementById('mp-transport').disabled = currentUser && currentUser.role !== 'global_admin';
       document.getElementById('mp-active').checked = Boolean(m.active);
       document.getElementById('mp-internal').checked = Boolean(m.internal_only);
+      const autoSentEl = document.getElementById('mp-auto-sent');
+      autoSentEl.checked = Boolean(m.auto_save_sent);
+      document.getElementById('mp-auto-sent-warn').classList.toggle('hidden', !autoSentEl.checked);
       document.getElementById('mp-fw-dests').value = (fw.destinations || []).join(', ');
       document.getElementById('mp-fw-keep').checked = fw.keep_local_copy !== false;
       document.getElementById('mp-vac-en').checked = Boolean(vac.enabled);
@@ -5881,6 +5892,9 @@
 
     document.getElementById('close-mb-pro-btn').addEventListener('click', () => document.getElementById('modal-mailbox-pro').classList.add('hidden'));
     document.getElementById('cancel-mb-pro-btn').addEventListener('click', () => document.getElementById('modal-mailbox-pro').classList.add('hidden'));
+    document.getElementById('mp-auto-sent').addEventListener('change', (ev) => {
+      document.getElementById('mp-auto-sent-warn').classList.toggle('hidden', !ev.target.checked);
+    });
 
     document.getElementById('mb-pro-form').addEventListener('submit', async (ev) => {
       ev.preventDefault();
@@ -5897,6 +5911,7 @@
             transport: document.getElementById('mp-transport').value,
             active: document.getElementById('mp-active').checked,
             internal_only: document.getElementById('mp-internal').checked,
+            auto_save_sent: document.getElementById('mp-auto-sent').checked,
             forwarding: { destinations: dests, keep_local_copy: document.getElementById('mp-fw-keep').checked },
             vacation: {
               enabled: document.getElementById('mp-vac-en').checked,
@@ -6568,7 +6583,8 @@
           { t: 'Clientes de correo (IMAP/SMTP)', b: 'IMAP 993 SSL/TLS · SMTP 587 STARTTLS o 465 SSL/TLS · Usuario = email completo. Usa el botón «Perfil iOS/macOS» para Apple Mail o Autoconfig/Autodiscover para Thunderbird y Outlook.' }
         ],
         mail: [
-          { t: 'Buzones, cuotas automáticas y alertas 80% / 95%', b: 'En la pestaña Buzones ves el uso real en MB y porcentaje (sincronizado automáticamente cada 15 minutos con Dovecot, o al instante con «Sync cuota»). Desde «Perfil Pro» de cada buzón puedes configurar reenvío (forwarding) con o sin copia local, respuesta automática de vacaciones (Dovecot Sieve), cuota individual y qué protocolos tiene permitidos (SMTP, IMAP, POP3, Sieve, Webmail o ActiveSync).' },
+          { t: 'Buzones, cuotas automáticas y alertas 80% / 95%', b: 'En la pestaña Buzones ves el uso real en MB y porcentaje (sincronizado automáticamente cada 15 minutos con Dovecot, o al instante con «Sync cuota»). Desde «Perfil Pro» de cada buzón puedes configurar copia automática en Enviados (SMTP/PHP), reenvío (forwarding) con o sin copia local, respuesta automática de vacaciones (Dovecot Sieve), cuota individual y qué protocolos tiene permitidos (SMTP, IMAP, POP3, Sieve, Webmail o ActiveSync).' },
+          { t: 'Copia automática en Enviados (SMTP/PHP y sistemas externos)', b: 'Disponible por buzón en Dominio → Buzones → Perfil Pro → «Guardar copia automática en Enviados (SMTP/PHP)». Ideal para cuentas que envían correo desde PHP (PHPMailer, Laravel, WordPress), ERP, CRM o scripts SMTP (donde no existe cliente IMAP que guarde copia). Postfix añade internamente una copia oculta hacia el propio buzón y Dovecot Sieve la deposita en la carpeta predeterminada Enviados (Sent) ya marcada como leída (\\Seen), sin disparar respuestas de vacaciones ni reenvíos, y coexistiendo con reglas BCC. El acceso externo a la subdirección interna está bloqueado por seguridad. Aviso de duplicados: si ese mismo buzón también envía correos desde un cliente IMAP (Thunderbird, Outlook, Apple Mail, Roundcube, etc.), aparecerán duplicados en Enviados salvo que desactives «Guardar copia en Enviados» en dicho cliente.' },
           { t: 'Alias Domains — Dominio espejo sin duplicar buzones (Avanzado)', b: 'Sirve cuando tu empresa tiene varios dominios parecidos (por ejemplo miempresa.com como principal y miempresa.es o miempresa.net como alias) y quieres que todos reciban en los mismos buzones sin duplicar cuentas. Ejemplo: si añades «miempresa.es» como Alias Domain de «miempresa.com», cualquier correo enviado a info@miempresa.es llegará automáticamente a info@miempresa.com, y ana@miempresa.es a ana@miempresa.com. No duplica buzones ni crea carpetas extra. Requisitos DNS: en el panel DNS del dominio alias (miempresa.es), crea un registro MX apuntando al hostname de tu servidor (ej. mail.miempresa.com, prioridad 10). Ojo: si quieres que un dominio tenga buzones independientes o envíe con su propia firma DKIM/SPF, créalo como dominio normal con «+ Nuevo», no como Alias Domain.' },
           { t: 'Transport / Relay personalizado (Avanzado Pro · solo global_admin)', b: 'Define adónde entrega Postfix el correo entrante de un dominio en lugar de guardarlo en los buzones locales de Dovecot. Regla de oro: en el 99 % de los casos déjalo VACÍO (entrega local normal). Solo se usa en casos avanzados: 1) Usar ServerMail como filtro antispam/puente delante de un Exchange o servidor interno (ej. smtp:[10.0.0.25]:25 o smtp:[mail-interno.empresa.com]:25); 2) Migraciones progresivas reenviando temporalmente a otro servidor; 3) Descartar correo en un dominio de pruebas (discard:). Solo puede editarlo global_admin porque una regla incorrecta desviaría todo el correo entrante de ese dominio.' },
           { t: 'BCC automático, Greylisting, Throttling, Límites y Webmail por dominio', b: 'En Avanzado (Pro) también puedes: 1) Activar Reglas BCC automáticas (copia oculta silenciosa de todo el correo saliente o entrante de un dominio o usuario hacia un buzón de auditoría/archivo); 2) Fijar límites máximos del dominio (máx. buzones, máx. alias, cuota total y cuota por defecto); 3) Activar Greylisting o Throttling personalizado (mensajes/hora, mensajes/día, máx. destinatarios y tamaño máximo en MB); 4) Elegir un motor Webmail específico para ese dominio (o heredar el del servidor); 5) Definir Whitelist/Blacklist exclusivas del dominio.' },
@@ -6606,7 +6622,8 @@
           { t: 'Mail Client Settings', b: 'IMAP 993 SSL/TLS · SMTP 587 STARTTLS or 465 SSL/TLS · Username = full email address. Download Apple .mobileconfig or use built-in Thunderbird/Outlook autodiscovery.' }
         ],
         mail: [
-          { t: 'Mailboxes, Automatic Quotas & Pro User Profiles', b: 'Mailbox usage syncs automatically every 15 minutes via doveadm (or instantly with Sync Quota) with 80%/95% alerts. Open any mailbox Pro Profile to set forwarding (with/without local copy), Dovecot Sieve vacation auto-replies, custom quota, and allowed protocols (SMTP/IMAP/POP3/Sieve/Webmail/ActiveSync).' },
+          { t: 'Mailboxes, Automatic Quotas & Pro User Profiles', b: 'Mailbox usage syncs automatically every 15 minutes via doveadm (or instantly with Sync Quota) with 80%/95% alerts. Open any mailbox Pro Profile to set automatic Sent copy (SMTP/PHP), forwarding (with/without local copy), Dovecot Sieve vacation auto-replies, custom quota, and allowed protocols (SMTP/IMAP/POP3/Sieve/Webmail/ActiveSync).' },
+          { t: 'Auto-Save Sent Mail (SMTP/PHP & External Systems)', b: 'Configurable per mailbox under Domain → Mailboxes → Pro Profile → «Guardar copia automática en Enviados (SMTP/PHP)». Ideal for accounts sending from PHP (PHPMailer, Laravel, WordPress), ERPs, CRMs, or SMTP scripts where no IMAP client appends to Sent. Postfix internally BCCs outgoing mail and a global Dovecot Sieve rule files it into the default Sent folder already marked as read (\\Seen) without triggering vacation auto-replies or forwarding rules, while coexisting with BCC rules and blocking external injection. Duplicate warning: if the same mailbox also sends via an IMAP client (Thunderbird, Outlook, Apple Mail, Roundcube, etc.), client-sent messages will appear twice in Sent unless you disable client-side «Save copy in Sent».' },
           { t: 'Alias Domains — Mirror Domain Without Duplicate Mailboxes', b: 'Map secondary domains (e.g. company.net → company.com) so user@company.net automatically delivers into user@company.com without creating duplicate accounts or extra quota. Just point the alias domain MX record to your mail server hostname. If a domain needs its own independent mailboxes or DKIM signing, add it as a regular domain instead.' },
           { t: 'Custom Transport / Relay (global_admin only)', b: 'Controls where Postfix routes inbound mail for a domain instead of local Dovecot delivery. Leave it BLANK in 99% of setups (normal local delivery). Only set it for advanced routing such as using ServerMail as an antispam gateway in front of Exchange/internal mail (e.g. smtp:[10.0.0.25]:25), staged migrations, or test sinks (discard:).' },
           { t: 'Automatic BCC, Greylisting, Throttling & Domain Limits', b: 'In Advanced (Pro) you can add automatic inbound/outbound BCC archiving rules per domain or user, set domain quotas/mailbox limits, tune per-domain greylisting and throttling (msgs/hour, msgs/day, max recipients, max MB), pick a per-domain webmail engine, and manage domain whitelists/blacklists.' },

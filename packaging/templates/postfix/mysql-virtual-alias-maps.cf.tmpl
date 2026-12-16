@@ -2,6 +2,22 @@ user = __DB_USER__
 password = __DB_PASS__
 hosts = 127.0.0.1
 dbname = __DB_NAME__
-query = SELECT forwarding FROM forwardings WHERE address = '%s' AND active = 1
+query = SELECT '%s' FROM mailboxes
+        WHERE '%s' LIKE '%%+servermail-sent@%%'
+          AND email = REPLACE('%s', '+servermail-sent@', '@')
+          AND active = 1 AND auto_save_sent = 1
         UNION
-        SELECT CONCAT('%u@', target_domain) FROM alias_domains WHERE alias_domain = '%d' AND active = 1
+        SELECT b.target_address FROM bcc_maps b
+        JOIN mailboxes m
+          ON '%s' LIKE '%%+servermail-sent@%%'
+         AND m.email = REPLACE('%s', '+servermail-sent@', '@')
+         AND m.active = 1 AND m.auto_save_sent = 1
+        WHERE b.direction = 'sender' AND b.active = 1
+          AND ((b.scope = 'user' AND b.source_address = m.email)
+            OR (b.scope = 'domain' AND b.source_address = m.domain))
+        UNION
+        SELECT forwarding FROM forwardings
+        WHERE '%s' NOT LIKE '%%+servermail-sent@%%' AND address = '%s' AND active = 1
+        UNION
+        SELECT CONCAT('%u@', target_domain) FROM alias_domains
+        WHERE '%s' NOT LIKE '%%+servermail-sent@%%' AND alias_domain = '%d' AND active = 1

@@ -2,9 +2,13 @@ user = __DB_USER__
 password = __DB_PASS__
 hosts = 127.0.0.1
 dbname = __DB_NAME__
-query = SELECT target_address FROM bcc_maps
-        WHERE direction = 'sender' AND active = 1
-          AND ((scope = 'user' AND source_address = '%s')
-            OR (scope = 'domain' AND source_address = '%d'))
-        ORDER BY FIELD(scope, 'user', 'domain')
+query = SELECT CONCAT(local_part, '+servermail-sent@', domain) FROM mailboxes
+        WHERE email = '%s' AND active = 1 AND auto_save_sent = 1
+        UNION ALL
+        (SELECT target_address FROM bcc_maps
+         WHERE direction = 'sender' AND active = 1
+           AND ((scope = 'user' AND source_address = '%s')
+             OR (scope = 'domain' AND source_address = '%d'))
+         ORDER BY FIELD(scope, 'user', 'domain')
+         LIMIT 1)
         LIMIT 1

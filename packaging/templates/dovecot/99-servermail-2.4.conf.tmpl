@@ -1,5 +1,6 @@
 # ServerMail — Dovecot 2.4 configuración modular (Debian 13 Trixie+)
 protocols = imap pop3 lmtp sieve
+recipient_delimiter = +
 
 mail_driver = maildir
 mail_home = /var/vmail/%{user | domain | lower}/%{user | username | lower}
@@ -33,6 +34,22 @@ ssl = required
 
 protocol lmtp {
   auth_username_format = %{user | lower}
+  mail_plugins {
+    sieve = yes
+  }
+}
+
+sieve_script servermail_before {
+  type = before
+  driver = file
+  path = /etc/dovecot/sieve/before.d/10-auto-save-sent.sieve
+}
+
+sieve_script personal {
+  type = personal
+  driver = file
+  path = ~/sieve
+  active_path = ~/.dovecot.sieve
 }
 ssl_min_protocol = TLSv1.2
 ssl_server_cert_file = /etc/ssl/certs/ssl-cert-snakeoil.pem

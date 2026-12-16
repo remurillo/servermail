@@ -1,5 +1,6 @@
 # ServerMail — Dovecot configuración modular (v0.3.1)
 protocols = imap pop3 lmtp sieve
+recipient_delimiter = +
 
 mail_location = maildir:/var/vmail/%d/%n/Maildir
 mail_uid = 2000
@@ -25,6 +26,7 @@ dict {
 plugin {
   quota = dict:User quota::proxy::sqlquota
   quota_rule2 = Trash:storage=+100M
+  sieve_before = /etc/dovecot/sieve/before.d/10-auto-save-sent.sieve
 }
 
 service dict {

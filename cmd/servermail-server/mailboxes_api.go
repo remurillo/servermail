@@ -167,6 +167,7 @@ func (a *serverApp) handleDomainMailboxes(w http.ResponseWriter, r *http.Request
 			GreylistingOverride *string                `json:"greylisting_override"` // "inherit" | "true" | "false"
 			Throttle            *domain.ThrottleConfig `json:"throttle"`
 			InternalOnly        *bool                  `json:"internal_only"`
+			AutoSaveSent        *bool                  `json:"auto_save_sent"`
 			Services            *domain.ServiceFlags   `json:"services"`
 			Active              *bool                  `json:"active"`
 			Password            *string                `json:"password"`
@@ -231,6 +232,9 @@ func (a *serverApp) handleDomainMailboxes(w http.ResponseWriter, r *http.Request
 		}
 		if body.InternalOnly != nil {
 			m.InternalOnly = *body.InternalOnly
+		}
+		if body.AutoSaveSent != nil {
+			m.AutoSaveSent = *body.AutoSaveSent
 		}
 		if body.Services != nil {
 			m.Services = *body.Services

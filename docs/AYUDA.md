@@ -76,7 +76,9 @@ Al crear o seleccionar un dominio verás:
 ### Pestaña «Buzones» (dentro de cada dominio)
 - **Crear buzón**: indica usuario (sin `@dominio`), nombre visible, contraseña (mín. 8 caracteres, guardada en formato `{SSHA512}` compatible con Dovecot) y cuota en MB.
 - **Cuota en tiempo real**: barra visual de MB usados frente a cuota máxima.
-- **Acciones rápidas**: botón **Clave** (cambiar contraseña al instante) y **Borrar**.
+- **Acciones rápidas**: botón **Perfil Pro**, **Sync cuota**, **Clave** (cambiar contraseña al instante) y **Borrar**.
+- **Copia automática en Enviados (SMTP/PHP)**: disponible por buzón dentro de **Perfil Pro** (*«Guardar copia automática en Enviados (SMTP/PHP)»*). Permite que los correos enviados desde esa dirección mediante PHP (`mail()`, PHPMailer, Laravel, WordPress), ERP, CRM o scripts SMTP se guarden automáticamente en la carpeta predeterminada **Enviados (`Sent`)** ya marcados como leídos (`\Seen`), sin disparar respuestas de vacaciones ni reenvíos y coexistiendo con reglas BCC.
+  - *Aviso de duplicados*: si ese mismo buzón también se utiliza desde un cliente IMAP (Thunderbird, Outlook, Apple Mail, Roundcube, etc.), los correos enviados desde el cliente aparecerán duplicados en Enviados salvo que desactives la opción «Guardar copia en Enviados» en el propio cliente.
 - **Datos para clientes de correo (Thunderbird, Outlook, móvil)**:
   - **IMAP**: `mail.<dominio>` · Puerto **`993`** · **`SSL/TLS`** · Usuario = email completo.
   - **SMTP**: `mail.<dominio>` · Puerto **`587`** · **`STARTTLS`** (o **`465`** con **`SSL/TLS`**) · Usuario = email completo.

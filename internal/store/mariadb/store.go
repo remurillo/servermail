@@ -281,7 +281,7 @@ func scanMailboxRow(rows *sql.Rows) (domain.Mailbox, error) {
 	err := rows.Scan(
 		&m.Email, &m.Domain, &m.LocalPart, &m.DisplayName, &m.QuotaMB,
 		&m.UsedBytes, &m.UsedMessages,
-		&m.StorageBase, &m.Maildir, &m.Transport, &m.SpamPolicy, &greyOverride, &throttleRaw, &m.InternalOnly,
+		&m.StorageBase, &m.Maildir, &m.Transport, &m.SpamPolicy, &greyOverride, &throttleRaw, &m.InternalOnly, &m.AutoSaveSent,
 		&m.Services.EnableSMTP, &m.Services.EnableSMTPSecured, &m.Services.EnableIMAP,
 		&m.Services.EnableIMAPSecured, &m.Services.EnablePOP3, &m.Services.EnablePOP3Secured,
 		&m.Services.EnableSieve, &m.Services.EnableWebmail, &m.Services.EnableActiveSync,
@@ -306,7 +306,7 @@ func (s *Store) ListMailboxes(ctx context.Context, domainName string) ([]domain.
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT m.email, m.domain, m.local_part, m.display_name, m.quota_mb,
 		       COALESCE(q.bytes, 0), COALESCE(q.messages, 0),
-		       m.storage_base, m.maildir, m.transport, m.spam_policy, m.greylisting_override, m.throttle_config_json, m.internal_only,
+		       m.storage_base, m.maildir, m.transport, m.spam_policy, m.greylisting_override, m.throttle_config_json, m.internal_only, m.auto_save_sent,
 		       m.enable_smtp, m.enable_smtp_secured, m.enable_imap, m.enable_imap_secured,
 		       m.enable_pop3, m.enable_pop3_secured, m.enable_sieve, m.enable_webmail, m.enable_activesync,
 		       m.active, m.last_login_at, m.created_at, m.updated_at
@@ -334,7 +334,7 @@ func (s *Store) ListAllMailboxes(ctx context.Context) ([]domain.Mailbox, error) 
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT m.email, m.domain, m.local_part, m.display_name, m.quota_mb,
 		       COALESCE(q.bytes, 0), COALESCE(q.messages, 0),
-		       m.storage_base, m.maildir, m.transport, m.spam_policy, m.greylisting_override, m.throttle_config_json, m.internal_only,
+		       m.storage_base, m.maildir, m.transport, m.spam_policy, m.greylisting_override, m.throttle_config_json, m.internal_only, m.auto_save_sent,
 		       m.enable_smtp, m.enable_smtp_secured, m.enable_imap, m.enable_imap_secured,
 		       m.enable_pop3, m.enable_pop3_secured, m.enable_sieve, m.enable_webmail, m.enable_activesync,
 		       m.active, m.last_login_at, m.created_at, m.updated_at
@@ -365,7 +365,7 @@ func (s *Store) GetMailbox(ctx context.Context, email string) (*domain.Mailbox, 
 	err := s.db.QueryRowContext(ctx, `
 		SELECT m.email, m.domain, m.local_part, m.password_hash, m.display_name, m.quota_mb,
 		       COALESCE(q.bytes, 0), COALESCE(q.messages, 0),
-		       m.storage_base, m.maildir, m.transport, m.spam_policy, m.greylisting_override, m.throttle_config_json, m.internal_only,
+		       m.storage_base, m.maildir, m.transport, m.spam_policy, m.greylisting_override, m.throttle_config_json, m.internal_only, m.auto_save_sent,
 		       m.enable_smtp, m.enable_smtp_secured, m.enable_imap, m.enable_imap_secured,
 		       m.enable_pop3, m.enable_pop3_secured, m.enable_sieve, m.enable_webmail, m.enable_activesync,
 		       m.active, m.last_login_at, m.created_at, m.updated_at
@@ -374,7 +374,7 @@ func (s *Store) GetMailbox(ctx context.Context, email string) (*domain.Mailbox, 
 		WHERE m.email = ?`, email).Scan(
 		&m.Email, &m.Domain, &m.LocalPart, &m.PasswordHash, &m.DisplayName, &m.QuotaMB,
 		&m.UsedBytes, &m.UsedMessages,
-		&m.StorageBase, &m.Maildir, &m.Transport, &m.SpamPolicy, &greyOverride, &throttleRaw, &m.InternalOnly,
+		&m.StorageBase, &m.Maildir, &m.Transport, &m.SpamPolicy, &greyOverride, &throttleRaw, &m.InternalOnly, &m.AutoSaveSent,
 		&m.Services.EnableSMTP, &m.Services.EnableSMTPSecured, &m.Services.EnableIMAP,
 		&m.Services.EnableIMAPSecured, &m.Services.EnablePOP3, &m.Services.EnablePOP3Secured,
 		&m.Services.EnableSieve, &m.Services.EnableWebmail, &m.Services.EnableActiveSync,
@@ -415,12 +415,12 @@ func (s *Store) CreateMailbox(ctx context.Context, m *domain.Mailbox) error {
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO mailboxes (
 			email, domain, local_part, password_hash, display_name, quota_mb, storage_base, maildir,
-			transport, spam_policy, greylisting_override, throttle_config_json, internal_only,
+			transport, spam_policy, greylisting_override, throttle_config_json, internal_only, auto_save_sent,
 			enable_smtp, enable_smtp_secured, enable_imap, enable_imap_secured,
 			enable_pop3, enable_pop3_secured, enable_sieve, enable_webmail, enable_activesync, active
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		m.Email, m.Domain, m.LocalPart, m.PasswordHash, m.DisplayName, m.QuotaMB, m.StorageBase, m.Maildir,
-		m.Transport, m.SpamPolicy, greyNull, encodeThrottle(m.Throttle), m.InternalOnly,
+		m.Transport, m.SpamPolicy, greyNull, encodeThrottle(m.Throttle), m.InternalOnly, m.AutoSaveSent,
 		m.Services.EnableSMTP, m.Services.EnableSMTPSecured, m.Services.EnableIMAP, m.Services.EnableIMAPSecured,
 		m.Services.EnablePOP3, m.Services.EnablePOP3Secured, m.Services.EnableSieve, m.Services.EnableWebmail,
 		m.Services.EnableActiveSync, m.Active,
@@ -436,13 +436,13 @@ func (s *Store) UpdateMailbox(ctx context.Context, m *domain.Mailbox) error {
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE mailboxes
 		SET display_name = ?, quota_mb = ?, transport = ?, spam_policy = ?,
-		    greylisting_override = ?, throttle_config_json = ?, internal_only = ?,
+		    greylisting_override = ?, throttle_config_json = ?, internal_only = ?, auto_save_sent = ?,
 		    enable_smtp = ?, enable_smtp_secured = ?, enable_imap = ?, enable_imap_secured = ?,
 		    enable_pop3 = ?, enable_pop3_secured = ?, enable_sieve = ?, enable_webmail = ?, enable_activesync = ?,
 		    active = ?
 		WHERE email = ?`,
 		m.DisplayName, m.QuotaMB, m.Transport, m.SpamPolicy,
-		greyNull, encodeThrottle(m.Throttle), m.InternalOnly,
+		greyNull, encodeThrottle(m.Throttle), m.InternalOnly, m.AutoSaveSent,
 		m.Services.EnableSMTP, m.Services.EnableSMTPSecured, m.Services.EnableIMAP, m.Services.EnableIMAPSecured,
 		m.Services.EnablePOP3, m.Services.EnablePOP3Secured, m.Services.EnableSieve, m.Services.EnableWebmail,
 		m.Services.EnableActiveSync, m.Active, m.Email,

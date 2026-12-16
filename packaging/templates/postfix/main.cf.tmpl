@@ -18,6 +18,7 @@ sender_bcc_maps = proxy:mysql:/etc/postfix/sql/mysql-sender-bcc-maps.cf
 recipient_bcc_maps = proxy:mysql:/etc/postfix/sql/mysql-recipient-bcc-maps.cf
 transport_maps = proxy:mysql:/etc/postfix/sql/mysql-transport-maps.cf
 virtual_transport = lmtp:unix:private/dovecot-lmtp
+recipient_delimiter = +
 
 # Autenticación SASL vía Dovecot
 smtpd_sasl_type = dovecot
@@ -49,6 +50,7 @@ milter_default_action = accept
 smtpd_helo_required = yes
 disable_vrfy_command = yes
 smtpd_recipient_restrictions =
+    check_recipient_access regexp:/etc/postfix/internal-sent-reject.regexp,
     permit_mynetworks,
     permit_sasl_authenticated,
     reject_non_fqdn_recipient,

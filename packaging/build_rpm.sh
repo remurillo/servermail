@@ -3,7 +3,7 @@
 # usando rpmbuild nativo (sin dependencias externas).
 set -euo pipefail
 
-VERSION="${1:-2.0.0}"
+VERSION="${1:-2.1.0}"
 ARCH="${2:-x86_64}"
 PKG_NAME="servermail-server"
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"

@@ -1,0 +1,3 @@
+# ServerMail: bloquear direcciones internas +servermail-sent desde SMTP externo/clientes
+# (Postfix inyecta el BCC automáticamente en cleanup cuando auto_save_sent = 1).
+/\+servermail-sent@/i REJECT 5.1.1 Address reserved for internal server use

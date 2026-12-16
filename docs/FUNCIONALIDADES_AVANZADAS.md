@@ -39,6 +39,7 @@ Acceso del usuario final con su email y contraseña en una vista simplificada de
 | Funcionalidad | Implementación técnica |
 | :--- | :--- |
 | **Forwarding individual** | Reenvío a una o varias direcciones externas/internas + flag `keep_local_copy`. |
+| **Copia automática en Enviados (SMTP/PHP)** | Flag `auto_save_sent` por buzón: Postfix (`sender_bcc_maps` + `recipient_delimiter = +`) inyecta una copia interna hacia `+servermail-sent` (bloqueado desde SMTP externo) y un script global Dovecot Sieve (`sieve_before`) la deposita en `Sent` ya marcada como leída (`\Seen`), sin disparar vacaciones ni reenvíos. |
 | **BCC individual (entrante y saliente)** | `sender_bcc_maps` y `recipient_bcc_maps` por usuario en Postfix. |
 | **Relay por usuario** | `transport_maps` específico de usuario en Postfix. |
 | **Alias addresses** | Múltiples direcciones adicionales apuntando al mismo buzón (y permitidas como remitente en `smtpd_sender_login_maps`). |

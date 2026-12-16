@@ -57,7 +57,7 @@ jobs:
       - name: Upload installer
         uses: actions/upload-artifact@v4
         with:
-          name: servermail-desktop-${{ matrix.name }}-2.0.0
+          name: servermail-desktop-${{ matrix.name }}-2.1.0
           path: ${{ matrix.artifact_path }}
           if-no-files-found: error
           retention-days: 14

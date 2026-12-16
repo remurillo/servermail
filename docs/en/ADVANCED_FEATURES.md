@@ -39,6 +39,7 @@ End users sign in with their email address and password to a focused view of the
 | Feature | Technical Implementation |
 | :--- | :--- |
 | **Per-User Forwarding** | Forward to one or more external/internal recipients with a `keep_local_copy` flag. |
+| **Auto-Save Sent Mail (SMTP/PHP)** | Per-mailbox `auto_save_sent` flag: Postfix (`sender_bcc_maps` + `recipient_delimiter = +`) internally BCCs to `+servermail-sent` (blocked from external SMTP) and a global Dovecot Sieve (`sieve_before`) rule files it into `Sent` marked as read (`\Seen`) without triggering vacation replies or forwarding. |
 | **Per-User BCC (Inbound & Outbound)** | Per-user `sender_bcc_maps` and `recipient_bcc_maps` in Postfix. |
 | **Per-User Relay / Transport** | Per-user `transport_maps` in Postfix. |
 | **Alias Addresses** | Multiple additional addresses pointing to the same mailbox (and authorized as sender via `smtpd_sender_login_maps`). |

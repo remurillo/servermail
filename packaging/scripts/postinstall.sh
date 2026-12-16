@@ -146,6 +146,10 @@ if [[ ! -f "${CFG_DIR}/.stack_configured" ]]; then
     chmod 0640 "/etc/postfix/sql/${map}.cf"
     chgrp postfix "/etc/postfix/sql/${map}.cf" 2>/dev/null || true
   done
+  if [[ -f "${TMPL_DIR}/postfix/internal-sent-reject.regexp" ]]; then
+    cp "${TMPL_DIR}/postfix/internal-sent-reject.regexp" /etc/postfix/internal-sent-reject.regexp
+    chmod 0644 /etc/postfix/internal-sent-reject.regexp
+  fi
   touch /etc/postfix/vmail_ssl.map
   postmap -F /etc/postfix/vmail_ssl.map 2>/dev/null || true
 
@@ -162,7 +166,7 @@ if [[ ! -f "${CFG_DIR}/.stack_configured" ]]; then
     postconf -P "submission/inet/smtpd_sasl_auth_enable=yes"
     postconf -P "submission/inet/smtpd_tls_auth_only=yes"
     postconf -P "submission/inet/smtpd_client_restrictions=permit_sasl_authenticated,reject"
-    postconf -P "submission/inet/smtpd_recipient_restrictions=permit_sasl_authenticated,reject"
+    postconf -P "submission/inet/smtpd_recipient_restrictions=check_recipient_access regexp:/etc/postfix/internal-sent-reject.regexp,permit_sasl_authenticated,reject"
     postconf -P "submission/inet/milter_macro_daemon_name=ORIGINATING"
 
     postconf -M smtps/inet="smtps inet n - ${PF_CHROOT} - - smtpd"
@@ -170,7 +174,7 @@ if [[ ! -f "${CFG_DIR}/.stack_configured" ]]; then
     postconf -P "smtps/inet/smtpd_tls_wrappermode=yes"
     postconf -P "smtps/inet/smtpd_sasl_auth_enable=yes"
     postconf -P "smtps/inet/smtpd_client_restrictions=permit_sasl_authenticated,reject"
-    postconf -P "smtps/inet/smtpd_recipient_restrictions=permit_sasl_authenticated,reject"
+    postconf -P "smtps/inet/smtpd_recipient_restrictions=check_recipient_access regexp:/etc/postfix/internal-sent-reject.regexp,permit_sasl_authenticated,reject"
     postconf -P "smtps/inet/milter_macro_daemon_name=ORIGINATING"
   fi
 
@@ -232,10 +236,22 @@ else
   fi
   DOVECOT_VER="$(dovecot --version 2>/dev/null || echo 2.3)"
   if [[ "${DOVECOT_VER}" == 2.4* || "${DOVECOT_VER}" == 2.5* || "${DOVECOT_VER}" == 3.* ]]; then
-    if [[ -f /etc/dovecot/conf.d/99-servermail.conf ]] && { grep -q "mail_location" /etc/dovecot/conf.d/99-servermail.conf || grep -q "'%s'" /etc/dovecot/conf.d/99-servermail.conf || ! grep -q "mail_inbox_path" /etc/dovecot/conf.d/99-servermail.conf || ! grep -q "auth_username_format" /etc/dovecot/conf.d/99-servermail.conf || ! grep -q "auto = subscribe" /etc/dovecot/conf.d/99-servermail.conf || ! grep -q "managesieve" /etc/dovecot/conf.d/99-servermail.conf || ! grep -q 'quota "User quota"' /etc/dovecot/conf.d/99-servermail.conf; }; then
+    if [[ -f /etc/dovecot/conf.d/99-servermail.conf ]] && { grep -q "mail_location" /etc/dovecot/conf.d/99-servermail.conf || grep -q "'%s'" /etc/dovecot/conf.d/99-servermail.conf || ! grep -q "mail_inbox_path" /etc/dovecot/conf.d/99-servermail.conf || ! grep -q "auth_username_format" /etc/dovecot/conf.d/99-servermail.conf || ! grep -q "auto = subscribe" /etc/dovecot/conf.d/99-servermail.conf || ! grep -q "managesieve" /etc/dovecot/conf.d/99-servermail.conf || ! grep -q 'quota "User quota"' /etc/dovecot/conf.d/99-servermail.conf || ! grep -q "servermail_before" /etc/dovecot/conf.d/99-servermail.conf; }; then
       render_tmpl "${TMPL_DIR}/dovecot/99-servermail-2.4.conf.tmpl" /etc/dovecot/conf.d/99-servermail.conf
       chmod 0640 /etc/dovecot/conf.d/99-servermail.conf
       chgrp dovecot /etc/dovecot/conf.d/99-servermail.conf 2>/dev/null || true
+    fi
+  else
+    # Dovecot 2.3: drop-in no destructivo para auto-guardado en Enviados (SMTP/PHP)
+    if [[ -f /etc/dovecot/conf.d/99-servermail.conf ]] && ! grep -q "10-auto-save-sent.sieve" /etc/dovecot/conf.d/99-servermail.conf 2>/dev/null; then
+      cat > /etc/dovecot/servermail.d/10-auto-save-sent.conf <<'EOF'
+# ServerMail — Copia automática en Enviados (SMTP/PHP)
+recipient_delimiter = +
+plugin {
+  sieve_before = /etc/dovecot/sieve/before.d/10-auto-save-sent.sieve
+}
+EOF
+      chmod 0644 /etc/dovecot/servermail.d/10-auto-save-sent.conf
     fi
   fi
   if [[ -d /etc/fail2ban ]]; then
@@ -255,12 +271,40 @@ else
       chgrp postfix "/etc/postfix/sql/${map}.cf" 2>/dev/null || true
     fi
   done
+  # Copia automática en Enviados (SMTP/PHP): actualizar mapas SQL, recipient_delimiter y bloqueo externo +servermail-sent
+  if [[ -f /etc/postfix/sql/mysql-sender-bcc-maps.cf && -f "${TMPL_DIR}/postfix/mysql-sender-bcc-maps.cf.tmpl" ]] && ! grep -q "auto_save_sent" /etc/postfix/sql/mysql-sender-bcc-maps.cf 2>/dev/null; then
+    render_tmpl "${TMPL_DIR}/postfix/mysql-sender-bcc-maps.cf.tmpl" /etc/postfix/sql/mysql-sender-bcc-maps.cf
+    chmod 0640 /etc/postfix/sql/mysql-sender-bcc-maps.cf
+    chgrp postfix /etc/postfix/sql/mysql-sender-bcc-maps.cf 2>/dev/null || true
+  fi
+  if [[ -f /etc/postfix/sql/mysql-virtual-alias-maps.cf && -f "${TMPL_DIR}/postfix/mysql-virtual-alias-maps.cf.tmpl" ]] && ! grep -q "servermail-sent" /etc/postfix/sql/mysql-virtual-alias-maps.cf 2>/dev/null; then
+    render_tmpl "${TMPL_DIR}/postfix/mysql-virtual-alias-maps.cf.tmpl" /etc/postfix/sql/mysql-virtual-alias-maps.cf
+    chmod 0640 /etc/postfix/sql/mysql-virtual-alias-maps.cf
+    chgrp postfix /etc/postfix/sql/mysql-virtual-alias-maps.cf 2>/dev/null || true
+  fi
+  if [[ -f "${TMPL_DIR}/postfix/internal-sent-reject.regexp" ]]; then
+    cp "${TMPL_DIR}/postfix/internal-sent-reject.regexp" /etc/postfix/internal-sent-reject.regexp
+    chmod 0644 /etc/postfix/internal-sent-reject.regexp
+  fi
   if command -v postconf >/dev/null 2>&1; then
     if ! postconf -n sender_bcc_maps 2>/dev/null | grep -q mysql-sender-bcc-maps; then
       postconf -e "sender_bcc_maps=proxy:mysql:/etc/postfix/sql/mysql-sender-bcc-maps.cf" || true
       postconf -e "recipient_bcc_maps=proxy:mysql:/etc/postfix/sql/mysql-recipient-bcc-maps.cf" || true
       postconf -e "transport_maps=proxy:mysql:/etc/postfix/sql/mysql-transport-maps.cf" || true
     fi
+    if [[ -z "$(postconf -h recipient_delimiter 2>/dev/null || true)" ]]; then
+      postconf -e "recipient_delimiter=+" || true
+    fi
+    CUR_RCPT_RESTR="$(postconf -h smtpd_recipient_restrictions 2>/dev/null || true)"
+    if [[ -n "${CUR_RCPT_RESTR}" ]] && ! grep -q "internal-sent-reject.regexp" <<< "${CUR_RCPT_RESTR}"; then
+      postconf -e "smtpd_recipient_restrictions=check_recipient_access regexp:/etc/postfix/internal-sent-reject.regexp, ${CUR_RCPT_RESTR}" || true
+    fi
+    for svc in submission smtps; do
+      CUR_SVC_RESTR="$(postconf -P "${svc}/inet/smtpd_recipient_restrictions" 2>/dev/null | sed 's/^[^=]*= *//' || true)"
+      if [[ -n "${CUR_SVC_RESTR}" ]] && ! grep -q "internal-sent-reject.regexp" <<< "${CUR_SVC_RESTR}"; then
+        postconf -P "${svc}/inet/smtpd_recipient_restrictions=check_recipient_access regexp:/etc/postfix/internal-sent-reject.regexp,${CUR_SVC_RESTR}" || true
+      fi
+    done
   fi
   # Ampliar proxy_read_timeout de Nginx para instalaciones de módulos pesados (Netdata / webmails)
   for nf in /etc/nginx/sites-available/servermail*.conf /etc/nginx/conf.d/servermail*.conf; do
@@ -268,6 +312,18 @@ else
       sed -i 's/proxy_read_timeout 120s;/proxy_read_timeout 480s;/g' "${nf}" || true
     fi
   done
+fi
+
+# 4b. Script Sieve global (sieve_before) para copia automática en Enviados (SMTP/PHP)
+if [[ -f "${TMPL_DIR}/dovecot/10-auto-save-sent.sieve" ]]; then
+  mkdir -p /etc/dovecot/sieve/before.d
+  cp "${TMPL_DIR}/dovecot/10-auto-save-sent.sieve" /etc/dovecot/sieve/before.d/10-auto-save-sent.sieve
+  chmod 0755 /etc/dovecot/sieve /etc/dovecot/sieve/before.d
+  chmod 0644 /etc/dovecot/sieve/before.d/10-auto-save-sent.sieve
+  if command -v sievec >/dev/null 2>&1; then
+    sievec /etc/dovecot/sieve/before.d/10-auto-save-sent.sieve 2>/dev/null || true
+    chmod 0644 /etc/dovecot/sieve/before.d/10-auto-save-sent.svbin 2>/dev/null || true
+  fi
 fi
 
 # 5. Bootstrap de BD, config.json y credenciales iniciales de admin

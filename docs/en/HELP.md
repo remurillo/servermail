@@ -76,7 +76,9 @@ When creating or selecting a domain you see:
 ### Mailboxes Tab
 - **Create Mailbox:** Specify local part (without `@domain`), display name, password (min. 8 chars, stored as Dovecot-compatible `{SSHA512}`), and quota in MB.
 - **Live Quota:** Visual usage bar showing used MB vs. maximum quota.
-- **Quick Actions:** **Password** (instant password reset), **Advanced Profile**, and **Delete**.
+- **Quick Actions:** **Pro Profile**, **Sync Quota**, **Password** (instant password reset), and **Delete**.
+- **Auto-Save Sent Mail (SMTP/PHP):** configurable per mailbox inside **Pro Profile** (*"Guardar copia automática en Enviados (SMTP/PHP)"*). Automatically saves emails sent from that address via PHP (`mail()`, PHPMailer, Laravel, WordPress), ERPs, CRMs, or SMTP scripts into the default **Sent** folder already marked as read (`\Seen`), without triggering vacation auto-replies or forwarding rules, while coexisting with BCC rules.
+  - *Duplicate warning:* if the same mailbox is also used to send mail from an IMAP client (Thunderbird, Outlook, Apple Mail, Roundcube, etc.), messages sent from that client will appear twice in Sent unless you disable client-side "Save copy in Sent".
 - **Mail Client Settings (Thunderbird, Outlook, Mobile):**
   - **IMAP:** `mail.<domain>` · Port **`993`** · **`SSL/TLS`** · Username = full email address.
   - **SMTP:** `mail.<domain>` · Port **`587`** · **`STARTTLS`** (or **`465`** with **`SSL/TLS`**) · Username = full email address.

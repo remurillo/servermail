@@ -131,6 +131,7 @@ CREATE TABLE IF NOT EXISTS mailboxes (
     enable_webmail      TINYINT(1)      NOT NULL DEFAULT 1,
     enable_activesync   TINYINT(1)      NOT NULL DEFAULT 1,
     internal_only       TINYINT(1)      NOT NULL DEFAULT 0,
+    auto_save_sent      TINYINT(1)      NOT NULL DEFAULT 0,
 
     active              TINYINT(1)      NOT NULL DEFAULT 1,
     last_login_at       TIMESTAMP       NULL DEFAULT NULL,
@@ -307,6 +308,7 @@ ALTER TABLE domains ADD COLUMN IF NOT EXISTS webmail_engine VARCHAR(32) NOT NULL
 ALTER TABLE domains ADD COLUMN IF NOT EXISTS deleted_at DATETIME NULL DEFAULT NULL;
 ALTER TABLE domains ADD COLUMN IF NOT EXISTS ssl_provider VARCHAR(32) NOT NULL DEFAULT 'letsencrypt';
 ALTER TABLE domains ADD COLUMN IF NOT EXISTS ssl_issuer VARCHAR(255) DEFAULT NULL;
+ALTER TABLE mailboxes ADD COLUMN IF NOT EXISTS auto_save_sent TINYINT(1) NOT NULL DEFAULT 0;
 
 CREATE OR REPLACE VIEW sogo_view AS
 SELECT
