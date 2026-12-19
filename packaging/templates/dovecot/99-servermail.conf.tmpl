@@ -8,11 +8,11 @@ mail_gid = 2000
 first_valid_uid = 2000
 last_valid_uid = 2000
 
-# Cuotas en tiempo real (dict SQL -> tabla used_quota)
-mail_plugins = $mail_plugins quota
+# Cuotas en tiempo real (dict SQL -> tabla used_quota) y carpetas compartidas IMAP ACL (RFC 4314)
+mail_plugins = $mail_plugins quota acl
 
 protocol imap {
-  mail_plugins = $mail_plugins imap_quota
+  mail_plugins = $mail_plugins imap_quota imap_acl
 }
 
 protocol lmtp {
@@ -27,6 +27,8 @@ plugin {
   quota = dict:User quota::proxy::sqlquota
   quota_rule2 = Trash:storage=+100M
   sieve_before = /etc/dovecot/sieve/before.d/10-auto-save-sent.sieve
+  acl = vfile
+  acl_shared_dict = file:/var/vmail/shared-mailboxes.db
 }
 
 service dict {
@@ -78,6 +80,8 @@ service auth {
 
 # Carpetas estándar auto-creadas y suscritas en todos los clientes IMAP (RFC 6154)
 namespace inbox {
+  type = private
+  separator = /
   inbox = yes
   mailbox Drafts {
     auto = subscribe
@@ -99,6 +103,16 @@ namespace inbox {
     auto = subscribe
     special_use = \Archive
   }
+}
+
+# Namespace compartido entre usuarios (IMAP ACL RFC 4314 — SOGo / clientes IMAP)
+namespace shared {
+  type = shared
+  separator = /
+  prefix = shared/%%u/
+  location = maildir:%%h/Maildir:INDEXPVT=~/Maildir/shared/%%u
+  subscriptions = no
+  list = children
 }
 
 # SNI multi-dominio gestionado por servermail-agent (1 fichero por dominio)

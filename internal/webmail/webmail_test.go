@@ -54,7 +54,10 @@ func TestResolveDomainEngineAndSnippets(t *testing.T) {
 		t.Fatalf("unexpected sogo snippet:\n%s", string(sogoNginx))
 	}
 	sogoConf := RenderSOGoConfig("servermail", "secret123", "servermail")
-	if !strings.Contains(sogoConf, "sogo_view") || !strings.Contains(sogoConf, "ssha512") {
+	if !strings.Contains(sogoConf, "sogo_view") ||
+		!strings.Contains(sogoConf, "ssha512") ||
+		!strings.Contains(sogoConf, "SOGoIMAPAclStyle = rfc4314;") ||
+		!strings.Contains(sogoConf, "SOGoIMAPAclConformsToIMAPExt = YES;") {
 		t.Fatalf("unexpected sogo.conf:\n%s", sogoConf)
 	}
 	if err := WriteFail2BanConfigs(p, srv); err != nil {

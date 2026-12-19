@@ -398,6 +398,8 @@ func RenderSOGoConfig(dbUser, dbPass, dbName string) string {
   SOGoEnableEMailAlarms = YES;
 
   SOGoIMAPServer = "imaps://127.0.0.1:993/?tlsVerifyMode=allowInsecureLocalhost";
+  SOGoIMAPAclStyle = rfc4314;
+  SOGoIMAPAclConformsToIMAPExt = YES;
   SOGoSieveServer = "sieve://127.0.0.1:4190/?tls=YES&tlsVerifyMode=allowInsecureLocalhost";
   SOGoSieveScriptsEnabled = YES;
   SOGoVacationEnabled = YES;

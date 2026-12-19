@@ -236,7 +236,7 @@ else
   fi
   DOVECOT_VER="$(dovecot --version 2>/dev/null || echo 2.3)"
   if [[ "${DOVECOT_VER}" == 2.4* || "${DOVECOT_VER}" == 2.5* || "${DOVECOT_VER}" == 3.* ]]; then
-    if [[ -f /etc/dovecot/conf.d/99-servermail.conf ]] && { grep -q "mail_location" /etc/dovecot/conf.d/99-servermail.conf || grep -q "'%s'" /etc/dovecot/conf.d/99-servermail.conf || ! grep -q "mail_inbox_path" /etc/dovecot/conf.d/99-servermail.conf || ! grep -q "auth_username_format" /etc/dovecot/conf.d/99-servermail.conf || ! grep -q "auto = subscribe" /etc/dovecot/conf.d/99-servermail.conf || ! grep -q "managesieve" /etc/dovecot/conf.d/99-servermail.conf || ! grep -q 'quota "User quota"' /etc/dovecot/conf.d/99-servermail.conf || ! grep -q "servermail_before" /etc/dovecot/conf.d/99-servermail.conf; }; then
+    if [[ -f /etc/dovecot/conf.d/99-servermail.conf ]] && { grep -q "mail_location" /etc/dovecot/conf.d/99-servermail.conf || grep -q "'%s'" /etc/dovecot/conf.d/99-servermail.conf || ! grep -q "mail_inbox_path" /etc/dovecot/conf.d/99-servermail.conf || ! grep -q "auth_username_format" /etc/dovecot/conf.d/99-servermail.conf || ! grep -q "auto = subscribe" /etc/dovecot/conf.d/99-servermail.conf || ! grep -q "managesieve" /etc/dovecot/conf.d/99-servermail.conf || ! grep -q 'quota "User quota"' /etc/dovecot/conf.d/99-servermail.conf || ! grep -q "servermail_before" /etc/dovecot/conf.d/99-servermail.conf || ! grep -q "acl_sharing_map" /etc/dovecot/conf.d/99-servermail.conf; }; then
       render_tmpl "${TMPL_DIR}/dovecot/99-servermail-2.4.conf.tmpl" /etc/dovecot/conf.d/99-servermail.conf
       chmod 0640 /etc/dovecot/conf.d/99-servermail.conf
       chgrp dovecot /etc/dovecot/conf.d/99-servermail.conf 2>/dev/null || true
@@ -253,6 +253,49 @@ plugin {
 EOF
       chmod 0644 /etc/dovecot/servermail.d/10-auto-save-sent.conf
     fi
+    # Dovecot 2.3: drop-in no destructivo para carpetas compartidas IMAP ACL (RFC 4314 / SOGo)
+    if [[ -f /etc/dovecot/conf.d/99-servermail.conf ]] && ! grep -q "imap_acl" /etc/dovecot/conf.d/99-servermail.conf 2>/dev/null; then
+      cat > /etc/dovecot/servermail.d/20-imap-acl.conf <<'EOF'
+# ServerMail — Carpetas compartidas IMAP ACL (RFC 4314 / SOGo / clientes IMAP)
+mail_plugins = $mail_plugins acl
+
+protocol imap {
+  mail_plugins = $mail_plugins acl imap_acl
+}
+
+plugin {
+  acl = vfile
+  acl_shared_dict = file:/var/vmail/shared-mailboxes.db
+}
+
+namespace inbox {
+  type = private
+  separator = /
+}
+
+namespace shared {
+  type = shared
+  separator = /
+  prefix = shared/%%u/
+  location = maildir:%%h/Maildir:INDEXPVT=~/Maildir/shared/%%u
+  subscriptions = no
+  list = children
+}
+EOF
+      chmod 0644 /etc/dovecot/servermail.d/20-imap-acl.conf
+    fi
+  fi
+  # SOGo: habilitar compatibilidad IMAP ACL RFC 4314 en instalaciones existentes
+  if [[ -f /etc/sogo/sogo.conf ]] && ! grep -q "SOGoIMAPAclConformsToIMAPExt" /etc/sogo/sogo.conf 2>/dev/null; then
+    sed -i '/SOGoIMAPServer/a\  SOGoIMAPAclStyle = rfc4314;\n  SOGoIMAPAclConformsToIMAPExt = YES;' /etc/sogo/sogo.conf || true
+    chgrp sogo /etc/sogo/sogo.conf 2>/dev/null || true
+    chmod 0640 /etc/sogo/sogo.conf 2>/dev/null || true
+    for sogo_svc in sogod sogo; do
+      if systemctl is-active --quiet "${sogo_svc}" 2>/dev/null; then
+        systemctl restart "${sogo_svc}" >/dev/null 2>&1 || true
+        break
+      fi
+    done
   fi
   if [[ -d /etc/fail2ban ]]; then
     if [[ -f "${TMPL_DIR}/fail2ban/filter-servermail.conf" ]]; then

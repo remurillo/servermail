@@ -1,4 +1,4 @@
-ServerMail v2.1.0 — Guía rápida de instalación
+ServerMail v2.1.1 — Guía rápida de instalación
 ==============================================
 
 A) SERVIDOR (VPS Debian 12/13, Ubuntu 22.04/24.04/26.04 o Fedora 44/45)
@@ -19,10 +19,10 @@ Instalación manual desde paquete local (.deb en Debian / Ubuntu):
    sudo hostnamectl set-hostname mail.tudominio.com
 
 3. Subir e instalar el paquete .deb en modo no interactivo:
-   scp dist/servermail-server_2.1.0_amd64.deb root@IP_VPS:/tmp/
-   ssh root@IP_VPS "apt update && DEBIAN_FRONTEND=noninteractive apt install -y /tmp/servermail-server_2.1.0_amd64.deb && rm -f /tmp/servermail-server_2.1.0_amd64.deb"
+   scp dist/servermail-server_2.1.1_amd64.deb root@IP_VPS:/tmp/
+   ssh root@IP_VPS "apt update && DEBIAN_FRONTEND=noninteractive apt install -y /tmp/servermail-server_2.1.1_amd64.deb && rm -f /tmp/servermail-server_2.1.1_amd64.deb"
 
-   (En Fedora / sistemas RPM: subir dist/servermail-server-2.1.0-1.x86_64.rpm e instalar con `dnf install -y /tmp/servermail-server-2.1.0-1.x86_64.rpm`.)
+   (En Fedora / sistemas RPM: subir dist/servermail-server-2.1.1-1.x86_64.rpm e instalar con `dnf install -y /tmp/servermail-server-2.1.1-1.x86_64.rpm`.)
 
 4. Consultar las credenciales iniciales generadas:
    cat /root/servermail-credentials.txt
@@ -44,8 +44,8 @@ Instalador oficial (repositorio APT / DNF firmado):
 
 O desde paquete local:
 
-   sudo apt install -y ./dist/servermail-desktop_2.1.0_amd64.deb      # Debian / Ubuntu
-   sudo dnf install -y ./dist/servermail-desktop-2.1.0-1.x86_64.rpm   # Fedora
+   sudo apt install -y ./dist/servermail-desktop_2.1.1_amd64.deb      # Debian / Ubuntu
+   sudo dnf install -y ./dist/servermail-desktop-2.1.1-1.x86_64.rpm   # Fedora
 
 C) COMANDOS DE EMERGENCIA EN EL SERVIDOR (CLI servermail)
 ---------------------------------------------------------

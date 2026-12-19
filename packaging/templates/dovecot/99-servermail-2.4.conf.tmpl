@@ -12,13 +12,24 @@ first_valid_uid = 2000
 last_valid_uid = 2000
 
 # Cuotas en tiempo real (Dovecot 2.4 — driver count, respetando quota_storage_size por buzón desde MariaDB)
+# y carpetas compartidas IMAP ACL (RFC 4314 — SOGo / clientes IMAP)
 mail_plugins {
   quota = yes
+  acl = yes
 }
 
 protocol imap {
   mail_plugins {
     imap_quota = yes
+    imap_acl = yes
+  }
+}
+
+acl_driver = vfile
+
+acl_sharing_map {
+  dict file {
+    path = /var/vmail/shared-mailboxes.db
   }
 }
 
@@ -92,6 +103,8 @@ service auth {
 
 # Carpetas estándar auto-creadas y suscritas en todos los clientes IMAP (RFC 6154)
 namespace inbox {
+  type = private
+  separator = /
   inbox = yes
   mailbox Drafts {
     auto = subscribe
@@ -114,6 +127,18 @@ namespace inbox {
     auto = subscribe
     special_use = \Archive
   }
+}
+
+# Namespace compartido entre usuarios (IMAP ACL RFC 4314 — SOGo / clientes IMAP)
+namespace shared {
+  type = shared
+  separator = /
+  prefix = shared/$user/
+  mail_path = %{owner_home}/Maildir
+  mail_inbox_path = %{owner_home}/Maildir
+  mail_index_private_path = ~/Maildir/shared/%{owner_user}
+  subscriptions = no
+  list = children
 }
 
 # SNI multi-dominio gestionado por servermail-agent (1 fichero por dominio)
