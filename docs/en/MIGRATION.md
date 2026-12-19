@@ -198,12 +198,15 @@ rsync -aHAX --numeric-ids --info=progress2 \
    servermail migrate iredmail --sql /tmp/mig-sql/vmail.sql --dkim-dir /tmp/mig-dkim
    ```
    > ServerMail automatically prefixes iRedMail's `storagenode` (typically `vmail1/`) so Dovecot reads `/var/vmail/vmail1/<domain>/.../Maildir` directly without moving files.
-3. Fix mailbox and DKIM ownership:
+3. Fix mailbox/DKIM ownership and rebuild shared mail folder ACL index:
    ```bash
    chown -R vmail:vmail /var/vmail
    chown -R _rspamd:_rspamd /var/lib/rspamd/dkim
    chmod 0640 /var/lib/rspamd/dkim/*.key 2>/dev/null || true
+   # Rebuild /var/vmail/shared-mailboxes.db from migrated dovecot-acl files
+   doveadm acl recalc -A
    ```
+   > **Shared mail folders note**: iRedMail tracked shared mailboxes in its `share_folder` SQL table, while ServerMail uses `/var/vmail/shared-mailboxes.db` (maintained automatically by Dovecot for any newly shared folder). Running `doveadm acl recalc -A` once after syncing `/var/vmail` makes all previously shared folders immediately visible in SOGo and IMAP clients.
 4. Restore Let's Encrypt certificates and activate multi-domain SNI:
    ```bash
    rsync -aH /tmp/mig-le/ /etc/letsencrypt/

@@ -82,6 +82,7 @@ passdb sql {
 
 userdb sql {
   query = SELECT CONCAT(storage_base, '/', maildir) AS home, 2000 AS uid, 2000 AS gid, CONCAT(quota_mb, 'M') AS quota_storage_size FROM mailboxes WHERE email = '%{user | lower}' AND active = 1
+  iterate_query = SELECT email AS user FROM mailboxes WHERE active = 1
 }
 
 # Sockets para Postfix (LMTP + SASL Auth)

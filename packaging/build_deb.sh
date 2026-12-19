@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-VERSION="${1:-2.1.1}"
+VERSION="${1:-2.1.2}"
 ARCH="${2:-amd64}"
 PKG_NAME="servermail-server"
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"

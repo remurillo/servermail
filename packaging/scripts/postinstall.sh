@@ -166,7 +166,7 @@ if [[ ! -f "${CFG_DIR}/.stack_configured" ]]; then
     postconf -P "submission/inet/smtpd_sasl_auth_enable=yes"
     postconf -P "submission/inet/smtpd_tls_auth_only=yes"
     postconf -P "submission/inet/smtpd_client_restrictions=permit_sasl_authenticated,reject"
-    postconf -P "submission/inet/smtpd_recipient_restrictions=check_recipient_access regexp:/etc/postfix/internal-sent-reject.regexp,permit_sasl_authenticated,reject"
+    postconf -P "submission/inet/smtpd_recipient_restrictions=\$servermail_submission_recipient_restrictions"
     postconf -P "submission/inet/milter_macro_daemon_name=ORIGINATING"
 
     postconf -M smtps/inet="smtps inet n - ${PF_CHROOT} - - smtpd"
@@ -174,7 +174,7 @@ if [[ ! -f "${CFG_DIR}/.stack_configured" ]]; then
     postconf -P "smtps/inet/smtpd_tls_wrappermode=yes"
     postconf -P "smtps/inet/smtpd_sasl_auth_enable=yes"
     postconf -P "smtps/inet/smtpd_client_restrictions=permit_sasl_authenticated,reject"
-    postconf -P "smtps/inet/smtpd_recipient_restrictions=check_recipient_access regexp:/etc/postfix/internal-sent-reject.regexp,permit_sasl_authenticated,reject"
+    postconf -P "smtps/inet/smtpd_recipient_restrictions=\$servermail_submission_recipient_restrictions"
     postconf -P "smtps/inet/milter_macro_daemon_name=ORIGINATING"
   fi
 
@@ -236,7 +236,7 @@ else
   fi
   DOVECOT_VER="$(dovecot --version 2>/dev/null || echo 2.3)"
   if [[ "${DOVECOT_VER}" == 2.4* || "${DOVECOT_VER}" == 2.5* || "${DOVECOT_VER}" == 3.* ]]; then
-    if [[ -f /etc/dovecot/conf.d/99-servermail.conf ]] && { grep -q "mail_location" /etc/dovecot/conf.d/99-servermail.conf || grep -q "'%s'" /etc/dovecot/conf.d/99-servermail.conf || ! grep -q "mail_inbox_path" /etc/dovecot/conf.d/99-servermail.conf || ! grep -q "auth_username_format" /etc/dovecot/conf.d/99-servermail.conf || ! grep -q "auto = subscribe" /etc/dovecot/conf.d/99-servermail.conf || ! grep -q "managesieve" /etc/dovecot/conf.d/99-servermail.conf || ! grep -q 'quota "User quota"' /etc/dovecot/conf.d/99-servermail.conf || ! grep -q "servermail_before" /etc/dovecot/conf.d/99-servermail.conf || ! grep -q "acl_sharing_map" /etc/dovecot/conf.d/99-servermail.conf; }; then
+    if [[ -f /etc/dovecot/conf.d/99-servermail.conf ]] && { grep -q "mail_location" /etc/dovecot/conf.d/99-servermail.conf || grep -q "'%s'" /etc/dovecot/conf.d/99-servermail.conf || ! grep -q "mail_inbox_path" /etc/dovecot/conf.d/99-servermail.conf || ! grep -q "auth_username_format" /etc/dovecot/conf.d/99-servermail.conf || ! grep -q "auto = subscribe" /etc/dovecot/conf.d/99-servermail.conf || ! grep -q "managesieve" /etc/dovecot/conf.d/99-servermail.conf || ! grep -q 'quota "User quota"' /etc/dovecot/conf.d/99-servermail.conf || ! grep -q "servermail_before" /etc/dovecot/conf.d/99-servermail.conf || ! grep -q "acl_sharing_map" /etc/dovecot/conf.d/99-servermail.conf || ! grep -q "iterate_query" /etc/dovecot/conf.d/99-servermail.conf; }; then
       render_tmpl "${TMPL_DIR}/dovecot/99-servermail-2.4.conf.tmpl" /etc/dovecot/conf.d/99-servermail.conf
       chmod 0640 /etc/dovecot/conf.d/99-servermail.conf
       chgrp dovecot /etc/dovecot/conf.d/99-servermail.conf 2>/dev/null || true
@@ -283,6 +283,9 @@ namespace shared {
 }
 EOF
       chmod 0644 /etc/dovecot/servermail.d/20-imap-acl.conf
+    fi
+    if [[ -f /etc/dovecot/dovecot-sql.conf.ext ]] && ! grep -q "iterate_query" /etc/dovecot/dovecot-sql.conf.ext 2>/dev/null; then
+      printf '\niterate_query = SELECT email AS user FROM mailboxes WHERE active = 1\n' >> /etc/dovecot/dovecot-sql.conf.ext
     fi
   fi
   # SOGo: habilitar compatibilidad IMAP ACL RFC 4314 en instalaciones existentes
@@ -342,10 +345,13 @@ EOF
     if [[ -n "${CUR_RCPT_RESTR}" ]] && ! grep -q "internal-sent-reject.regexp" <<< "${CUR_RCPT_RESTR}"; then
       postconf -e "smtpd_recipient_restrictions=check_recipient_access regexp:/etc/postfix/internal-sent-reject.regexp, ${CUR_RCPT_RESTR}" || true
     fi
+    if ! postconf -n servermail_submission_recipient_restrictions 2>/dev/null | grep -q "internal-sent-reject.regexp"; then
+      postconf -e "servermail_submission_recipient_restrictions=check_recipient_access regexp:/etc/postfix/internal-sent-reject.regexp, permit_sasl_authenticated, reject" || true
+    fi
     for svc in submission smtps; do
       CUR_SVC_RESTR="$(postconf -P "${svc}/inet/smtpd_recipient_restrictions" 2>/dev/null | sed 's/^[^=]*= *//' || true)"
-      if [[ -n "${CUR_SVC_RESTR}" ]] && ! grep -q "internal-sent-reject.regexp" <<< "${CUR_SVC_RESTR}"; then
-        postconf -P "${svc}/inet/smtpd_recipient_restrictions=check_recipient_access regexp:/etc/postfix/internal-sent-reject.regexp,${CUR_SVC_RESTR}" || true
+      if [[ -n "${CUR_SVC_RESTR}" ]] && ! grep -qE "internal-sent-reject\.regexp|servermail_submission_recipient_restrictions" <<< "${CUR_SVC_RESTR}"; then
+        postconf -P "${svc}/inet/smtpd_recipient_restrictions=\$servermail_submission_recipient_restrictions" || true
       fi
     done
   fi
@@ -427,5 +433,12 @@ if command -v systemctl >/dev/null 2>&1; then
     systemctl restart fail2ban >/dev/null 2>&1 || true
   elif systemctl is-active --quiet fail2ban 2>/dev/null; then
     systemctl restart fail2ban >/dev/null 2>&1 || true
+  fi
+fi
+
+# 7. Si existen ficheros dovecot-acl migrados y el índice compartido está vacío, recalcular automáticamente
+if command -v doveadm >/dev/null 2>&1 && [[ ! -s /var/vmail/shared-mailboxes.db ]]; then
+  if find /var/vmail -maxdepth 6 -name 'dovecot-acl' -print -quit 2>/dev/null | grep -q .; then
+    doveadm acl recalc -A >/dev/null 2>&1 || true
   fi
 fi

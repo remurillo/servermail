@@ -23,7 +23,7 @@ import (
 	"servermail.es/servermail/internal/store/mariadb"
 )
 
-const cliVersion = "2.1.1"
+const cliVersion = "2.1.2"
 
 func main() {
 	if len(os.Args) < 2 {
@@ -193,7 +193,12 @@ func runMigrateIRedMail(args []string) {
 		}
 	}
 	fmt.Printf("Alias/reenvíos importados: %d direcciones.\n", len(byAddr))
-	fmt.Println("Migración de metadatos iRedMail completada. Siguiente paso: sincronizar /var/vmail con rsync.")
+	if _, err := exec.LookPath("doveadm"); err == nil {
+		if err := exec.Command("doveadm", "acl", "recalc", "-A").Run(); err == nil {
+			fmt.Println("Índice de carpetas compartidas IMAP ACL (/var/vmail/shared-mailboxes.db) recalculado.")
+		}
+	}
+	fmt.Println("Migración de metadatos iRedMail completada. Si sincronizas /var/vmail después con rsync y había carpetas compartidas, ejecuta: doveadm acl recalc -A")
 }
 
 func runMigrateVPS(args []string) {

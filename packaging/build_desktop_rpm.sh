@@ -3,7 +3,7 @@
 # a partir del binario compilado de Tauri v2 en desktop/src-tauri/target/release/servermail-desktop.
 set -euo pipefail
 
-VERSION="${1:-2.1.1}"
+VERSION="${1:-2.1.2}"
 ARCH="${2:-x86_64}"
 PKG_NAME="servermail-desktop"
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"

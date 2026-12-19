@@ -259,12 +259,15 @@ rsync -aHAX --numeric-ids --info=progress2 \
      --dkim-dir /tmp/mig-dkim
    ```
    > **Nota sobre rutas de Maildir en iRedMail**: ServerMail antepone automáticamente el `storagenode` (habitualmente `vmail1/`) a la ruta `maildir` importada para que Dovecot localice directamente `/var/vmail/vmail1/<dominio>/.../Maildir` sin mover ficheros.
-3. **Corregir permisos de buzones y claves DKIM**:
+3. **Corregir permisos de buzones/DKIM y reconstruir índice de carpetas compartidas (IMAP ACL)**:
    ```bash
    chown -R vmail:vmail /var/vmail
    chown -R _rspamd:_rspamd /var/lib/rspamd/dkim
    chmod 0640 /var/lib/rspamd/dkim/*.key 2>/dev/null || true
+   # Reconstruye /var/vmail/shared-mailboxes.db a partir de los dovecot-acl migrados desde iRedMail
+   doveadm acl recalc -A
    ```
+   > **Nota sobre carpetas de correo compartidas**: iRedMail guardaba el índice de comparticiones en su tabla SQL `share_folder`, mientras que ServerMail usa `/var/vmail/shared-mailboxes.db` (actualizado automáticamente por Dovecot para cada nueva compartición). Ejecutar `doveadm acl recalc -A` una sola vez tras copiar `/var/vmail` hace visibles inmediatamente todas las carpetas que ya estaban compartidas antes de migrar (tanto en SOGo como en clientes IMAP).
 4. **Restaurar certificados Let's Encrypt y activar SNI multi-dominio** (Postfix + Dovecot IMAPS 993 + Nginx):
    ```bash
    rsync -aH /tmp/mig-le/ /etc/letsencrypt/
