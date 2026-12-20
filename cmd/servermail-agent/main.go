@@ -36,7 +36,7 @@ import (
 	"servermail.es/servermail/internal/webmail"
 )
 
-const version = "2.2.0"
+const version = "2.2.1"
 
 var managedServices = []string{
 	"postfix",
@@ -92,6 +92,9 @@ func main() {
 			log.Printf("servermail-agent: escudo nftables (inet servermail_shield) reaplicado")
 		}
 	}
+
+	// Si SOGo ya estaba instalado de una versión previa (< 2.2), asegurar sogo-activesync fuera del lock de dpkg/dnf
+	go ensureSOGoActiveSyncAsync(ctx)
 
 	srv := agentproto.NewServer(*socketPath, 0o660, handleRequest)
 	log.Printf("servermail-agent %s listening on unix://%s", version, *socketPath)

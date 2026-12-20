@@ -295,19 +295,8 @@ EOF
     SOGO_NEED_RESTART=1
   fi
   if [[ -x /usr/sbin/sogod ]]; then
-    if command -v apt-get >/dev/null 2>&1; then
-      if ! dpkg-query -W -f='${Status}' sogo-activesync 2>/dev/null | grep -q "install ok installed"; then
-        if apt-cache policy sogo-activesync 2>/dev/null | grep -qE "Candidate: [^ (]"; then
-          DEBIAN_FRONTEND=noninteractive apt-get install -y sogo-activesync >/dev/null 2>&1 || true
-          SOGO_NEED_RESTART=1
-        fi
-      fi
-    elif command -v dnf >/dev/null 2>&1; then
-      if ! rpm -q sogo-activesync >/dev/null 2>&1; then
-        dnf install -y sogo-activesync >/dev/null 2>&1 || true
-        SOGO_NEED_RESTART=1
-      fi
-    fi
+    # Nota: sogo-activesync se instala automáticamente desde servermail-agent al arrancar
+    # (fuera del bloqueo de dpkg/dnf que impide ejecutar apt/dnf dentro de postinstall.sh).
     if [[ -f /etc/sogo/sogo.conf ]] && ! grep -q "SOGoMaximumPingInterval" /etc/sogo/sogo.conf 2>/dev/null; then
       sed -i 's/WOWorkersCount = 3;/WOWorkersCount = 15;/g' /etc/sogo/sogo.conf || true
       sed -i '/WOPort =/a\  WOWatchDogRequestTimeout = 60;\n  SOGoPasswordChangeEnabled = NO;\n  SOGoMaximumPingInterval = 3540;\n  SOGoMaximumSyncInterval = 3540;\n  SOGoInternalSyncInterval = 30;\n  SOGoMaximumSyncWindowSize = 100;\n  SOGoMaximumSyncResponseSize = 2048;' /etc/sogo/sogo.conf || true

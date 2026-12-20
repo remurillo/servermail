@@ -994,6 +994,39 @@ passdb {
 	}, nil
 }
 
+// ensureSOGoActiveSyncAsync instala sogo-activesync en segundo plano al arrancar servermail-agent
+// cuando SOGo ya estaba instalado (p. ej. tras actualizar desde v2.1.x), evitando el bloqueo de dpkg/dnf
+// que impide ejecutar apt/dnf desde postinstall.sh.
+func ensureSOGoActiveSyncAsync(ctx context.Context) {
+	if _, err := os.Stat("/usr/sbin/sogod"); err != nil {
+		return
+	}
+	if _, ok := dpkgVersion(ctx, "sogo-activesync"); ok {
+		return
+	}
+	for attempt := 0; attempt < 6; attempt++ {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(15 * time.Second):
+		}
+		if _, ok := dpkgVersion(ctx, "sogo-activesync"); ok {
+			return
+		}
+		if !aptHasCandidate(ctx, "sogo-activesync") {
+			return
+		}
+		installCtx, cancel := context.WithTimeout(ctx, 120*time.Second)
+		err := pkgInstallNonInteractive(installCtx, "sogo-activesync")
+		cancel()
+		if err == nil {
+			sogoUnit := detectSOGoUnit()
+			_ = runCmd(ctx, 30*time.Second, "systemctl", "restart", sogoUnit)
+			return
+		}
+	}
+}
+
 func isDovecot24(ctx context.Context) bool {
 	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
