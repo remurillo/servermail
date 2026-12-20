@@ -276,16 +276,18 @@ func (s *Store) DeleteDomain(ctx context.Context, name string) error {
 func scanMailboxRow(rows *sql.Rows) (domain.Mailbox, error) {
 	var m domain.Mailbox
 	var lastLogin sql.NullTime
+	var pwdExp sql.NullTime
 	var greyOverride sql.NullBool
 	var throttleRaw sql.NullString
 	err := rows.Scan(
 		&m.Email, &m.Domain, &m.LocalPart, &m.DisplayName, &m.QuotaMB,
 		&m.UsedBytes, &m.UsedMessages,
-		&m.StorageBase, &m.Maildir, &m.Transport, &m.SpamPolicy, &greyOverride, &throttleRaw, &m.InternalOnly, &m.AutoSaveSent,
+		&m.StorageBase, &m.Maildir, &m.Transport, &m.SpamPolicy, &greyOverride, &throttleRaw,
+		&m.InternalOnly, &m.AutoSaveSent, &m.MustChangePassword, &pwdExp,
 		&m.Services.EnableSMTP, &m.Services.EnableSMTPSecured, &m.Services.EnableIMAP,
 		&m.Services.EnableIMAPSecured, &m.Services.EnablePOP3, &m.Services.EnablePOP3Secured,
 		&m.Services.EnableSieve, &m.Services.EnableWebmail, &m.Services.EnableActiveSync,
-		&m.Active, &lastLogin, &m.CreatedAt, &m.UpdatedAt,
+		&m.Active, &lastLogin, &m.LastLoginService, &m.LastLoginIP, &m.CreatedAt, &m.UpdatedAt,
 	)
 	if err != nil {
 		return m, err
@@ -293,6 +295,10 @@ func scanMailboxRow(rows *sql.Rows) (domain.Mailbox, error) {
 	if lastLogin.Valid {
 		t := lastLogin.Time
 		m.LastLoginAt = &t
+	}
+	if pwdExp.Valid {
+		t := pwdExp.Time
+		m.PasswordExpiresAt = &t
 	}
 	if greyOverride.Valid {
 		v := greyOverride.Bool
@@ -306,10 +312,11 @@ func (s *Store) ListMailboxes(ctx context.Context, domainName string) ([]domain.
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT m.email, m.domain, m.local_part, m.display_name, m.quota_mb,
 		       COALESCE(q.bytes, 0), COALESCE(q.messages, 0),
-		       m.storage_base, m.maildir, m.transport, m.spam_policy, m.greylisting_override, m.throttle_config_json, m.internal_only, m.auto_save_sent,
+		       m.storage_base, m.maildir, m.transport, m.spam_policy, m.greylisting_override, m.throttle_config_json,
+		       m.internal_only, m.auto_save_sent, m.must_change_password, m.password_expires_at,
 		       m.enable_smtp, m.enable_smtp_secured, m.enable_imap, m.enable_imap_secured,
 		       m.enable_pop3, m.enable_pop3_secured, m.enable_sieve, m.enable_webmail, m.enable_activesync,
-		       m.active, m.last_login_at, m.created_at, m.updated_at
+		       m.active, m.last_login_at, COALESCE(m.last_login_service, ''), COALESCE(m.last_login_ip, ''), m.created_at, m.updated_at
 		FROM mailboxes m
 		LEFT JOIN used_quota q ON q.email = m.email
 		WHERE m.domain = ?
@@ -334,10 +341,11 @@ func (s *Store) ListAllMailboxes(ctx context.Context) ([]domain.Mailbox, error) 
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT m.email, m.domain, m.local_part, m.display_name, m.quota_mb,
 		       COALESCE(q.bytes, 0), COALESCE(q.messages, 0),
-		       m.storage_base, m.maildir, m.transport, m.spam_policy, m.greylisting_override, m.throttle_config_json, m.internal_only, m.auto_save_sent,
+		       m.storage_base, m.maildir, m.transport, m.spam_policy, m.greylisting_override, m.throttle_config_json,
+		       m.internal_only, m.auto_save_sent, m.must_change_password, m.password_expires_at,
 		       m.enable_smtp, m.enable_smtp_secured, m.enable_imap, m.enable_imap_secured,
 		       m.enable_pop3, m.enable_pop3_secured, m.enable_sieve, m.enable_webmail, m.enable_activesync,
-		       m.active, m.last_login_at, m.created_at, m.updated_at
+		       m.active, m.last_login_at, COALESCE(m.last_login_service, ''), COALESCE(m.last_login_ip, ''), m.created_at, m.updated_at
 		FROM mailboxes m
 		LEFT JOIN used_quota q ON q.email = m.email
 		ORDER BY m.email ASC`)
@@ -360,25 +368,28 @@ func (s *Store) ListAllMailboxes(ctx context.Context) ([]domain.Mailbox, error) 
 func (s *Store) GetMailbox(ctx context.Context, email string) (*domain.Mailbox, error) {
 	var m domain.Mailbox
 	var lastLogin sql.NullTime
+	var pwdExp sql.NullTime
 	var greyOverride sql.NullBool
 	var throttleRaw sql.NullString
 	err := s.db.QueryRowContext(ctx, `
 		SELECT m.email, m.domain, m.local_part, m.password_hash, m.display_name, m.quota_mb,
 		       COALESCE(q.bytes, 0), COALESCE(q.messages, 0),
-		       m.storage_base, m.maildir, m.transport, m.spam_policy, m.greylisting_override, m.throttle_config_json, m.internal_only, m.auto_save_sent,
+		       m.storage_base, m.maildir, m.transport, m.spam_policy, m.greylisting_override, m.throttle_config_json,
+		       m.internal_only, m.auto_save_sent, m.must_change_password, m.password_expires_at,
 		       m.enable_smtp, m.enable_smtp_secured, m.enable_imap, m.enable_imap_secured,
 		       m.enable_pop3, m.enable_pop3_secured, m.enable_sieve, m.enable_webmail, m.enable_activesync,
-		       m.active, m.last_login_at, m.created_at, m.updated_at
+		       m.active, m.last_login_at, COALESCE(m.last_login_service, ''), COALESCE(m.last_login_ip, ''), m.created_at, m.updated_at
 		FROM mailboxes m
 		LEFT JOIN used_quota q ON q.email = m.email
 		WHERE m.email = ?`, email).Scan(
 		&m.Email, &m.Domain, &m.LocalPart, &m.PasswordHash, &m.DisplayName, &m.QuotaMB,
 		&m.UsedBytes, &m.UsedMessages,
-		&m.StorageBase, &m.Maildir, &m.Transport, &m.SpamPolicy, &greyOverride, &throttleRaw, &m.InternalOnly, &m.AutoSaveSent,
+		&m.StorageBase, &m.Maildir, &m.Transport, &m.SpamPolicy, &greyOverride, &throttleRaw,
+		&m.InternalOnly, &m.AutoSaveSent, &m.MustChangePassword, &pwdExp,
 		&m.Services.EnableSMTP, &m.Services.EnableSMTPSecured, &m.Services.EnableIMAP,
 		&m.Services.EnableIMAPSecured, &m.Services.EnablePOP3, &m.Services.EnablePOP3Secured,
 		&m.Services.EnableSieve, &m.Services.EnableWebmail, &m.Services.EnableActiveSync,
-		&m.Active, &lastLogin, &m.CreatedAt, &m.UpdatedAt,
+		&m.Active, &lastLogin, &m.LastLoginService, &m.LastLoginIP, &m.CreatedAt, &m.UpdatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, store.ErrNotFound
@@ -389,6 +400,10 @@ func (s *Store) GetMailbox(ctx context.Context, email string) (*domain.Mailbox, 
 	if lastLogin.Valid {
 		t := lastLogin.Time
 		m.LastLoginAt = &t
+	}
+	if pwdExp.Valid {
+		t := pwdExp.Time
+		m.PasswordExpiresAt = &t
 	}
 	if greyOverride.Valid {
 		v := greyOverride.Bool
@@ -433,16 +448,22 @@ func (s *Store) UpdateMailbox(ctx context.Context, m *domain.Mailbox) error {
 	if m.GreylistingOverride != nil {
 		greyNull = sql.NullBool{Bool: *m.GreylistingOverride, Valid: true}
 	}
+	var pwdExp sql.NullTime
+	if m.PasswordExpiresAt != nil {
+		pwdExp = sql.NullTime{Time: *m.PasswordExpiresAt, Valid: true}
+	}
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE mailboxes
 		SET display_name = ?, quota_mb = ?, transport = ?, spam_policy = ?,
 		    greylisting_override = ?, throttle_config_json = ?, internal_only = ?, auto_save_sent = ?,
+		    must_change_password = ?, password_expires_at = ?,
 		    enable_smtp = ?, enable_smtp_secured = ?, enable_imap = ?, enable_imap_secured = ?,
 		    enable_pop3 = ?, enable_pop3_secured = ?, enable_sieve = ?, enable_webmail = ?, enable_activesync = ?,
 		    active = ?
 		WHERE email = ?`,
 		m.DisplayName, m.QuotaMB, m.Transport, m.SpamPolicy,
 		greyNull, encodeThrottle(m.Throttle), m.InternalOnly, m.AutoSaveSent,
+		m.MustChangePassword, pwdExp,
 		m.Services.EnableSMTP, m.Services.EnableSMTPSecured, m.Services.EnableIMAP, m.Services.EnableIMAPSecured,
 		m.Services.EnablePOP3, m.Services.EnablePOP3Secured, m.Services.EnableSieve, m.Services.EnableWebmail,
 		m.Services.EnableActiveSync, m.Active, m.Email,
@@ -457,7 +478,7 @@ func (s *Store) UpdateMailbox(ctx context.Context, m *domain.Mailbox) error {
 }
 
 func (s *Store) UpdateMailboxPassword(ctx context.Context, email, passwordHash string) error {
-	res, err := s.db.ExecContext(ctx, `UPDATE mailboxes SET password_hash = ? WHERE email = ?`, passwordHash, email)
+	res, err := s.db.ExecContext(ctx, `UPDATE mailboxes SET password_hash = ?, must_change_password = 0 WHERE email = ?`, passwordHash, email)
 	if err != nil {
 		return err
 	}
@@ -468,7 +489,20 @@ func (s *Store) UpdateMailboxPassword(ctx context.Context, email, passwordHash s
 }
 
 func (s *Store) UpdateMailboxLastLogin(ctx context.Context, email string) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE mailboxes SET last_login_at = CURRENT_TIMESTAMP WHERE email = ?`, email)
+	_, err := s.db.ExecContext(ctx, `UPDATE mailboxes SET last_login_at = CURRENT_TIMESTAMP, last_login_service = 'portal' WHERE email = ?`, email)
+	return err
+}
+
+func (s *Store) UpdateMailboxLastLoginDetails(ctx context.Context, email string, at time.Time, service, ip string) error {
+	if at.IsZero() {
+		at = time.Now().UTC()
+	}
+	_, err := s.db.ExecContext(ctx, `
+		UPDATE mailboxes
+		SET last_login_at = ?, last_login_service = ?, last_login_ip = ?
+		WHERE email = ? AND (last_login_at IS NULL OR last_login_at < ?)`,
+		at.UTC(), service, ip, email, at.UTC(),
+	)
 	return err
 }
 

@@ -70,12 +70,21 @@ type UnboundConfig struct {
 	DoIPv6          bool `json:"do_ipv6"`
 }
 
+// ClamAVConfig almacena la configuración del módulo opcional ClamAV (antivirus de adjuntos con Rspamd).
+type ClamAVConfig struct {
+	Enabled         bool   `json:"enabled"`
+	IntegrateRspamd bool   `json:"integrate_rspamd"`
+	Action          string `json:"action"`      // reject | add_header
+	MaxSizeMB       int    `json:"max_size_mb"` // 1..100 MB (por defecto 25)
+}
+
 // Config agrupa la configuración de todos los módulos opcionales de ServerMail.
 type Config struct {
 	Fail2Ban Fail2BanConfig `json:"fail2ban"`
 	Logwatch LogwatchConfig `json:"logwatch"`
 	Netdata  NetdataConfig  `json:"netdata"`
 	Unbound  UnboundConfig  `json:"unbound"`
+	ClamAV   ClamAVConfig   `json:"clamav"`
 }
 
 // Fail2BanStatus describe el estado en tiempo real de Fail2Ban en el servidor.
@@ -120,12 +129,25 @@ type UnboundStatus struct {
 	Config           UnboundConfig `json:"config"`
 }
 
+// ClamAVStatus describe el estado en tiempo real del antivirus ClamAV en el servidor.
+type ClamAVStatus struct {
+	Installed        bool         `json:"installed"`
+	Enabled          bool         `json:"enabled"`
+	ServiceActive    bool         `json:"service_active"`
+	RspamdIntegrated bool         `json:"rspamd_integrated"`
+	MemoryRSSMB      float64      `json:"memory_rss_mb"`
+	SocketPath       string       `json:"socket_path,omitempty"`
+	Version          string       `json:"version,omitempty"`
+	Config           ClamAVConfig `json:"config"`
+}
+
 // Status agrupa el estado de todos los módulos opcionales.
 type Status struct {
 	Fail2Ban Fail2BanStatus `json:"fail2ban"`
 	Logwatch LogwatchStatus `json:"logwatch"`
 	Netdata  NetdataStatus  `json:"netdata"`
 	Unbound  UnboundStatus  `json:"unbound"`
+	ClamAV   ClamAVStatus   `json:"clamav"`
 }
 
 // DefaultConfig devuelve la configuración inicial (Fail2Ban activo por defecto; Logwatch y Netdata desactivados).
@@ -168,6 +190,12 @@ func DefaultConfig() Config {
 			IntegrateRspamd: true,
 			Prefetch:        true,
 			DoIPv6:          false,
+		},
+		ClamAV: ClamAVConfig{
+			Enabled:         false,
+			IntegrateRspamd: true,
+			Action:          "reject",
+			MaxSizeMB:       25,
 		},
 	}
 }
@@ -370,6 +398,24 @@ func ValidateUnboundConfig(cfg *UnboundConfig) error {
 	return nil
 }
 
+// ValidateClamAVConfig valida y normaliza la configuración del módulo antivirus ClamAV.
+func ValidateClamAVConfig(cfg *ClamAVConfig) error {
+	cfg.Action = strings.ToLower(strings.TrimSpace(cfg.Action))
+	if cfg.Action == "" {
+		cfg.Action = "reject"
+	}
+	if cfg.Action != "reject" && cfg.Action != "add_header" {
+		return fmt.Errorf("acción inválida para ClamAV: %q (usa reject o add_header)", cfg.Action)
+	}
+	if cfg.MaxSizeMB <= 0 {
+		cfg.MaxSizeMB = 25
+	}
+	if cfg.MaxSizeMB > 100 {
+		cfg.MaxSizeMB = 100
+	}
+	return nil
+}
+
 // ValidateConfig valida todos los módulos.
 func ValidateConfig(cfg *Config) error {
 	if err := ValidateFail2BanConfig(&cfg.Fail2Ban); err != nil {
@@ -381,7 +427,10 @@ func ValidateConfig(cfg *Config) error {
 	if err := ValidateNetdataConfig(&cfg.Netdata); err != nil {
 		return err
 	}
-	return ValidateUnboundConfig(&cfg.Unbound)
+	if err := ValidateUnboundConfig(&cfg.Unbound); err != nil {
+		return err
+	}
+	return ValidateClamAVConfig(&cfg.ClamAV)
 }
 
 // IPAllowed comprueba si una IP cliente cumple la lista blanca (loopback siempre permitido).
@@ -579,4 +628,34 @@ dns {
     nameserver = ["127.0.0.1:53:10"];
 }
 `
+}
+
+// RenderRspamdAntivirusConf genera /etc/rspamd/local.d/antivirus.conf conectando Rspamd a clamd.
+func RenderRspamdAntivirusConf(cfg ClamAVConfig, socketPath string) string {
+	if strings.TrimSpace(socketPath) == "" {
+		socketPath = "/run/clamav/clamd.ctl"
+	}
+	action := "reject"
+	if cfg.Action == "add_header" {
+		action = "add header"
+	}
+	maxBytes := cfg.MaxSizeMB * 1024 * 1024
+	if maxBytes <= 0 {
+		maxBytes = 25 * 1024 * 1024
+	}
+	return fmt.Sprintf(`# Gestionado automáticamente por ServerMail — Módulo Antivirus ClamAV
+clamav {
+    action = "%s";
+    message = '${SCANNER}: virus encontrado: "${VIRUS}"';
+    scan_mime_parts = true;
+    scan_text_mime = false;
+    symbol = "CLAM_VIRUS";
+    type = "clamav";
+    servers = "%s";
+    max_size = %d;
+    log_clean = false;
+    timeout = 15.0;
+    retransmits = 2;
+}
+`, action, socketPath, maxBytes)
 }

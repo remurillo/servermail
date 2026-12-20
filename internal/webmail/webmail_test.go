@@ -50,15 +50,35 @@ func TestResolveDomainEngineAndSnippets(t *testing.T) {
 		}
 	}
 	sogoNginx, _ := os.ReadFile(filepath.Join(p.SnippetsDir, SnippetFilename(EngineSOGo)))
-	if !strings.Contains(string(sogoNginx), "127.0.0.1:20000") || !strings.Contains(string(sogoNginx), "allow 203.0.113.10;") || !strings.Contains(string(sogoNginx), "deny all;") {
+	if !strings.Contains(string(sogoNginx), "127.0.0.1:20000") ||
+		!strings.Contains(string(sogoNginx), "/Microsoft-Server-ActiveSync") ||
+		!strings.Contains(string(sogoNginx), "location = /principals") ||
+		!strings.Contains(string(sogoNginx), "proxy_read_timeout 3600;") ||
+		!strings.Contains(string(sogoNginx), "allow 203.0.113.10;") ||
+		!strings.Contains(string(sogoNginx), "deny all;") {
 		t.Fatalf("unexpected sogo snippet:\n%s", string(sogoNginx))
 	}
 	sogoConf := RenderSOGoConfig("servermail", "secret123", "servermail")
 	if !strings.Contains(sogoConf, "sogo_view") ||
 		!strings.Contains(sogoConf, "ssha512") ||
+		!strings.Contains(sogoConf, "OCSCacheFolderURL") ||
+		!strings.Contains(sogoConf, "SOGoPasswordChangeEnabled = NO;") ||
+		!strings.Contains(sogoConf, "SOGoMailAuxiliaryUserAccountsEnabled = YES;") ||
+		!strings.Contains(sogoConf, `SOGoSMTPServer = "127.0.0.1";`) ||
 		!strings.Contains(sogoConf, "SOGoIMAPAclStyle = rfc4314;") ||
-		!strings.Contains(sogoConf, "SOGoIMAPAclConformsToIMAPExt = YES;") {
+		!strings.Contains(sogoConf, "SOGoIMAPAclConformsToIMAPExt = YES;") ||
+		!strings.Contains(sogoConf, "WOWorkersCount = 15;") ||
+		!strings.Contains(sogoConf, "SOGoMaximumPingInterval = 3540;") {
 		t.Fatalf("unexpected sogo.conf:\n%s", sogoConf)
+	}
+	if env := RenderSOGoEnvFile(SOGoDefaultWorkers); !strings.Contains(env, "PREFORK=15") {
+		t.Fatalf("unexpected sogo env:\n%s", env)
+	}
+	if cron := RenderSOGoCron(); !strings.Contains(cron, "expire-sessions") || !strings.Contains(cron, "sogo-ealarms-notify") {
+		t.Fatalf("unexpected sogo cron:\n%s", cron)
+	}
+	if iso := RenderSOGoConfigWithOptions("servermail", "secret123", "servermail", true); !strings.Contains(iso, "isAddressBook = NO;") {
+		t.Fatalf("expected isolated SOGo address book:\n%s", iso)
 	}
 	if err := WriteFail2BanConfigs(p, srv); err != nil {
 		t.Fatalf("WriteFail2BanConfigs: %v", err)

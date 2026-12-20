@@ -31,6 +31,7 @@ func ValidateHostname(h string) error {
 type Paths struct {
 	PostfixSNIMap   string
 	DovecotSNIDir   string
+	DovecotMainConf string
 	NginxAvailDir   string
 	NginxEnabledDir string
 	RspamdDKIMDir   string
@@ -44,6 +45,7 @@ func DefaultPaths() Paths {
 	return Paths{
 		PostfixSNIMap:   "/etc/postfix/vmail_ssl.map",
 		DovecotSNIDir:   "/etc/dovecot/servermail.d",
+		DovecotMainConf: "/etc/dovecot/conf.d/99-servermail.conf",
 		NginxAvailDir:   nginxAvail,
 		NginxEnabledDir: nginxEnabled,
 		RspamdDKIMDir:   "/var/lib/rspamd/dkim",
@@ -218,6 +220,96 @@ func RemoveDovecotSNI(p Paths, mailHostname string) error {
 	return err
 }
 
+// UpdateDovecotDefaultCert actualiza el certificado TLS global por defecto en 99-servermail.conf
+// (compatible con Dovecot 2.3 y 2.4+). Si onlyIfSnakeoil es true, solo sustituye cuando todavía
+// apunta al certificado autofirmado ssl-cert-snakeoil.pem.
+func UpdateDovecotDefaultCert(p Paths, fullchain, privkey string, onlyIfSnakeoil bool) (bool, error) {
+	confPath := p.DovecotMainConf
+	if confPath == "" {
+		confPath = "/etc/dovecot/conf.d/99-servermail.conf"
+	}
+	info, err := os.Stat(confPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	raw, err := os.ReadFile(confPath)
+	if err != nil {
+		return false, err
+	}
+	lines := strings.Split(string(raw), "\n")
+	if onlyIfSnakeoil {
+		hasSnakeoil := false
+		for _, ln := range lines {
+			t := strings.TrimSpace(ln)
+			if (strings.HasPrefix(t, "ssl_server_cert_file") || strings.HasPrefix(t, "ssl_cert")) && strings.Contains(t, "ssl-cert-snakeoil") {
+				hasSnakeoil = true
+				break
+			}
+		}
+		if !hasSnakeoil {
+			return false, nil
+		}
+	}
+
+	changed := false
+	for i, ln := range lines {
+		t := strings.TrimSpace(ln)
+		switch {
+		case strings.HasPrefix(t, "ssl_server_cert_file ") || strings.HasPrefix(t, "ssl_server_cert_file="):
+			nl := "ssl_server_cert_file = " + fullchain
+			if ln != nl {
+				lines[i] = nl
+				changed = true
+			}
+		case strings.HasPrefix(t, "ssl_server_key_file ") || strings.HasPrefix(t, "ssl_server_key_file="):
+			nl := "ssl_server_key_file = " + privkey
+			if ln != nl {
+				lines[i] = nl
+				changed = true
+			}
+		case strings.HasPrefix(t, "ssl_cert ") || strings.HasPrefix(t, "ssl_cert="):
+			nl := "ssl_cert = <" + fullchain
+			if ln != nl {
+				lines[i] = nl
+				changed = true
+			}
+		case strings.HasPrefix(t, "ssl_key ") || strings.HasPrefix(t, "ssl_key="):
+			nl := "ssl_key = <" + privkey
+			if ln != nl {
+				lines[i] = nl
+				changed = true
+			}
+		}
+	}
+	if !changed {
+		return false, nil
+	}
+	return true, os.WriteFile(confPath, []byte(strings.Join(lines, "\n")), info.Mode().Perm())
+}
+
+// DovecotDefaultCertPointsTo indica si el certificado global por defecto de Dovecot apunta a mailHostname.
+func DovecotDefaultCertPointsTo(p Paths, mailHostname string) bool {
+	confPath := p.DovecotMainConf
+	if confPath == "" {
+		confPath = "/etc/dovecot/conf.d/99-servermail.conf"
+	}
+	raw, err := os.ReadFile(confPath)
+	if err != nil {
+		return false
+	}
+	needle := "/" + mailHostname + "/"
+	for _, ln := range strings.Split(string(raw), "\n") {
+		t := strings.TrimSpace(ln)
+		if (strings.HasPrefix(t, "ssl_server_cert_file") || strings.HasPrefix(t, "ssl_cert")) && strings.Contains(t, needle) {
+			return true
+		}
+	}
+	return false
+}
+
 // RebuildPostfixSNIMap regenera /etc/postfix/vmail_ssl.map de forma idempotente
 // leyendo todos los ficheros presentes en DovecotSNIDir (o las entradas dadas).
 func RebuildPostfixSNIMap(p Paths, mailHostnames []string) error {
@@ -330,6 +422,11 @@ server {
         proxy_set_header X-Forwarded-Proto $scheme;
     }
 
+    location = /mail/config-v1.1.xml {
+        proxy_pass http://127.0.0.1:8440;
+        proxy_set_header Host $host;
+    }
+
     location /.well-known/autoconfig/mail/config-v1.1.xml {
         proxy_pass http://127.0.0.1:8440;
         proxy_set_header Host $host;
@@ -348,6 +445,16 @@ server {
         root /var/www/html;
     }
 
+    location = /mail/config-v1.1.xml {
+        proxy_pass http://127.0.0.1:8440;
+        proxy_set_header Host $host;
+    }
+
+    location /.well-known/autoconfig/mail/config-v1.1.xml {
+        proxy_pass http://127.0.0.1:8440;
+        proxy_set_header Host $host;
+    }
+
     location / {
         return 301 https://$host$request_uri;
     }
@@ -361,6 +468,11 @@ server {
 
     location /.well-known/acme-challenge/ {
         root /var/www/html;
+    }
+
+    location = /mail/config-v1.1.xml {
+        proxy_pass http://127.0.0.1:8440;
+        proxy_set_header Host $host;
     }
 
     location /.well-known/autoconfig/mail/config-v1.1.xml {

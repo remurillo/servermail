@@ -67,17 +67,26 @@ type ThrottleConfig struct {
 	MaxMessageSizeMB uint32 `json:"max_message_size_mb"`
 }
 
-// GlobalAntispamPolicy define los ajustes globales de greylisting, throttling y retención.
+// GlobalAntispamPolicy define los ajustes globales de greylisting, throttling, adjuntos y retención.
 type GlobalAntispamPolicy struct {
-	GreylistingEnabled  bool           `json:"greylisting_enabled"`
-	GreylistExpireDays  int            `json:"greylist_expire_days"`
-	GreylistTimeoutSec  int            `json:"greylist_timeout_sec"`
-	SpamAddHeaderScore  float64        `json:"spam_add_header_score"`
-	SpamGreylistScore   float64        `json:"spam_greylist_score"`
-	SpamQuarantineScore float64        `json:"spam_quarantine_score"`
-	SpamRejectScore     float64        `json:"spam_reject_score"`
-	Throttle            ThrottleConfig `json:"throttle"`
-	MailLogRetentionDay int            `json:"mail_log_retention_days"`
+	GreylistingEnabled        bool           `json:"greylisting_enabled"`
+	GreylistExpireDays        int            `json:"greylist_expire_days"`
+	GreylistTimeoutSec        int            `json:"greylist_timeout_sec"`
+	SpamAddHeaderScore        float64        `json:"spam_add_header_score"`
+	SpamGreylistScore         float64        `json:"spam_greylist_score"`
+	SpamQuarantineScore       float64        `json:"spam_quarantine_score"`
+	SpamRejectScore           float64        `json:"spam_reject_score"`
+	Throttle                  ThrottleConfig `json:"throttle"`
+	MailLogRetentionDay       int            `json:"mail_log_retention_days"`
+	BlockDangerousAttachments bool           `json:"block_dangerous_attachments"`
+	BlockedExtensions         []string       `json:"blocked_extensions"`
+	TrashRetentionDays        int            `json:"trash_retention_days"` // 0 = desactivado
+	JunkRetentionDays         int            `json:"junk_retention_days"`  // 0 = desactivado
+}
+
+// DefaultBlockedExtensions devuelve la lista recomendada de extensiones peligrosas.
+func DefaultBlockedExtensions() []string {
+	return []string{"exe", "bat", "cmd", "com", "scr", "pif", "vbs", "vbe", "js", "jse", "wsf", "wsh", "ps1", "msi", "hta", "iso"}
 }
 
 // DefaultGlobalAntispamPolicy devuelve valores seguros recomendados para Rspamd.
@@ -97,7 +106,11 @@ func DefaultGlobalAntispamPolicy() GlobalAntispamPolicy {
 			MaxRecipients:    50,
 			MaxMessageSizeMB: 50,
 		},
-		MailLogRetentionDay: 30,
+		MailLogRetentionDay:       30,
+		BlockDangerousAttachments: false,
+		BlockedExtensions:         DefaultBlockedExtensions(),
+		TrashRetentionDays:        0,
+		JunkRetentionDays:         0,
 	}
 }
 
@@ -148,9 +161,13 @@ type Mailbox struct {
 	Throttle            ThrottleConfig `json:"throttle"`
 	InternalOnly        bool           `json:"internal_only"`
 	AutoSaveSent        bool           `json:"auto_save_sent"`
+	MustChangePassword  bool           `json:"must_change_password"`
+	PasswordExpiresAt   *time.Time     `json:"password_expires_at,omitempty"`
 	Services            ServiceFlags   `json:"services"`
 	Active              bool           `json:"active"`
 	LastLoginAt         *time.Time     `json:"last_login_at,omitempty"`
+	LastLoginService    string         `json:"last_login_service,omitempty"`
+	LastLoginIP         string         `json:"last_login_ip,omitempty"`
 	CreatedAt           time.Time      `json:"created_at"`
 	UpdatedAt           time.Time      `json:"updated_at"`
 }

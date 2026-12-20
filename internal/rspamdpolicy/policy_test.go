@@ -96,3 +96,21 @@ func TestParseMailLogLines(t *testing.T) {
 		t.Fatalf("unexpected inbound log: %+v", logs[1])
 	}
 }
+
+func TestBlockedExtensionsAndExpungeCron(t *testing.T) {
+	exts := SanitizeBlockedExtensions([]string{".EXE", "bat, js", "../bad", "ps1", "exe"})
+	if strings.Join(exts, ",") != "bat,exe,js,ps1" {
+		t.Fatalf("unexpected sanitized exts: %v", exts)
+	}
+	mm := RenderMultimapConf("/var/lib/rspamd/servermail", true)
+	if !strings.Contains(mm, "SERVERMAIL_BLOCKED_EXTENSIONS") || !strings.Contains(mm, "blocked_extensions.map") {
+		t.Fatalf("expected SERVERMAIL_BLOCKED_EXTENSIONS in multimap:\n%s", mm)
+	}
+	if cron := RenderExpungeCron(0, 0); cron != "" {
+		t.Fatalf("expected empty cron when retention disabled, got: %s", cron)
+	}
+	cron := RenderExpungeCron(30, 14)
+	if !strings.Contains(cron, "mailbox Trash savedbefore 30d") || !strings.Contains(cron, "mailbox Junk savedbefore 14d") {
+		t.Fatalf("unexpected expunge cron:\n%s", cron)
+	}
+}

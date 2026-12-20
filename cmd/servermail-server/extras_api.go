@@ -731,3 +731,208 @@ func (a *serverApp) handleDomainLDAPUsers(w http.ResponseWriter, r *http.Request
 		"errors":      errs,
 	})
 }
+
+const (
+	smtpRelaysSettingKey = "smtp_auth_relays"
+	masterUserSettingKey = "dovecot_master_user"
+)
+
+type storedMasterUserConfig struct {
+	Enabled   bool   `json:"enabled"`
+	Username  string `json:"username"`
+	Separator string `json:"separator"`
+}
+
+func (a *serverApp) loadSMTPRelays(ctx context.Context) []agentproto.SMTPRelayRule {
+	if a.db == nil {
+		return nil
+	}
+	raw, err := a.db.GetSetting(ctx, smtpRelaysSettingKey)
+	if err != nil || strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	var rules []agentproto.SMTPRelayRule
+	_ = json.Unmarshal([]byte(raw), &rules)
+	return rules
+}
+
+func (a *serverApp) saveSMTPRelays(ctx context.Context, rules []agentproto.SMTPRelayRule) error {
+	if a.db == nil {
+		return nil
+	}
+	b, err := json.Marshal(rules)
+	if err != nil {
+		return err
+	}
+	return a.db.SetSetting(ctx, smtpRelaysSettingKey, string(b))
+}
+
+func maskSMTPRelays(rules []agentproto.SMTPRelayRule) []map[string]any {
+	out := make([]map[string]any, 0, len(rules))
+	for _, r := range rules {
+		out = append(out, map[string]any{
+			"domain":       r.Domain,
+			"relay_host":   r.RelayHost,
+			"username":     r.Username,
+			"has_password": r.Password != "",
+		})
+	}
+	return out
+}
+
+// handleSMTPRelays gestiona GET/POST/DELETE /api/v1/extras/smtp-relays (relays SMTP autenticados por dominio).
+func (a *serverApp) handleSMTPRelays(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	switch r.Method {
+	case http.MethodGet:
+		rules := a.loadSMTPRelays(r.Context())
+		writeJSON(w, http.StatusOK, map[string]any{"relays": maskSMTPRelays(rules)})
+
+	case http.MethodPost, http.MethodPut:
+		var body agentproto.SMTPRelayRule
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+			return
+		}
+		dom := strings.ToLower(strings.TrimSpace(body.Domain))
+		host := strings.TrimSpace(body.RelayHost)
+		if dom == "" || host == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "domain y relay_host son obligatorios"})
+			return
+		}
+		rules := a.loadSMTPRelays(r.Context())
+		updated := false
+		for i := range rules {
+			if strings.EqualFold(rules[i].Domain, dom) {
+				rules[i].RelayHost = host
+				rules[i].Username = strings.TrimSpace(body.Username)
+				if body.Password != "" {
+					rules[i].Password = body.Password
+				}
+				updated = true
+				break
+			}
+		}
+		if !updated {
+			rules = append(rules, agentproto.SMTPRelayRule{
+				Domain:    dom,
+				RelayHost: host,
+				Username:  strings.TrimSpace(body.Username),
+				Password:  body.Password,
+			})
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+		defer cancel()
+		if err := a.agentClient.Call(ctx, agentproto.ActionPostfixSyncRelays, agentproto.PostfixSyncRelaysPayload{Rules: rules}, nil); err != nil {
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+			return
+		}
+		if err := a.saveSMTPRelays(r.Context(), rules); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		a.recordAudit(r.Context(), r, claims.Sub, "postfix.relay.upsert", dom, map[string]any{"relay_host": host, "has_user": body.Username != ""})
+		writeJSON(w, http.StatusOK, map[string]any{"relays": maskSMTPRelays(rules)})
+
+	case http.MethodDelete:
+		dom := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("domain")))
+		if dom == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "indica ?domain=<dominio>"})
+			return
+		}
+		rules := a.loadSMTPRelays(r.Context())
+		filtered := make([]agentproto.SMTPRelayRule, 0, len(rules))
+		for _, r := range rules {
+			if !strings.EqualFold(r.Domain, dom) {
+				filtered = append(filtered, r)
+			}
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+		defer cancel()
+		if err := a.agentClient.Call(ctx, agentproto.ActionPostfixSyncRelays, agentproto.PostfixSyncRelaysPayload{Rules: filtered}, nil); err != nil {
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+			return
+		}
+		_ = a.saveSMTPRelays(r.Context(), filtered)
+		a.recordAudit(r.Context(), r, claims.Sub, "postfix.relay.delete", dom, nil)
+		writeJSON(w, http.StatusOK, map[string]any{"relays": maskSMTPRelays(filtered)})
+
+	default:
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	}
+}
+
+// handleMasterUser gestiona GET/POST /api/v1/extras/master-user (Dovecot Master User para imapsync/auditoría).
+func (a *serverApp) handleMasterUser(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	loadCfg := func() storedMasterUserConfig {
+		cfg := storedMasterUserConfig{Separator: "*"}
+		if a.db != nil {
+			if raw, err := a.db.GetSetting(r.Context(), masterUserSettingKey); err == nil && strings.TrimSpace(raw) != "" {
+				_ = json.Unmarshal([]byte(raw), &cfg)
+			}
+		}
+		if cfg.Separator == "" {
+			cfg.Separator = "*"
+		}
+		return cfg
+	}
+
+	switch r.Method {
+	case http.MethodGet:
+		writeJSON(w, http.StatusOK, map[string]any{"master_user": loadCfg()})
+
+	case http.MethodPost, http.MethodPut:
+		var body struct {
+			Enabled   bool   `json:"enabled"`
+			Username  string `json:"username"`
+			Password  string `json:"password"`
+			Separator string `json:"separator"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+			return
+		}
+		sep := strings.TrimSpace(body.Separator)
+		if sep != "*" && sep != "#" && sep != "!" {
+			sep = "*"
+		}
+		payload := agentproto.DovecotMasterUserPayload{
+			Enabled:   body.Enabled,
+			Username:  strings.TrimSpace(body.Username),
+			Separator: sep,
+		}
+		if body.Enabled && body.Password != "" {
+			if len(body.Password) < 10 {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "la contraseña del Master User debe tener al menos 10 caracteres"})
+				return
+			}
+			hash, err := auth.HashSSHA512(body.Password)
+			if err != nil {
+				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "hash error"})
+				return
+			}
+			payload.PasswordHash = hash
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+		defer cancel()
+		var res agentproto.DovecotMasterUserResult
+		if err := a.agentClient.Call(ctx, agentproto.ActionDovecotMasterUser, payload, &res); err != nil {
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+			return
+		}
+		stored := storedMasterUserConfig{
+			Enabled:   res.Enabled,
+			Username:  res.Username,
+			Separator: res.Separator,
+		}
+		if a.db != nil {
+			if b, err := json.Marshal(stored); err == nil {
+				_ = a.db.SetSetting(r.Context(), masterUserSettingKey, string(b))
+			}
+		}
+		a.recordAudit(r.Context(), r, claims.Sub, "dovecot.master_user.apply", res.Username, map[string]any{"enabled": res.Enabled})
+		writeJSON(w, http.StatusOK, map[string]any{"master_user": stored})
+
+	default:
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	}
+}

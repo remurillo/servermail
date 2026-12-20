@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"time"
 
 	"servermail.es/servermail/internal/domain"
 )
@@ -33,6 +34,7 @@ type MailboxStore interface {
 	UpdateMailbox(ctx context.Context, m *domain.Mailbox) error
 	UpdateMailboxPassword(ctx context.Context, email, passwordHash string) error
 	UpdateMailboxLastLogin(ctx context.Context, email string) error
+	UpdateMailboxLastLoginDetails(ctx context.Context, email string, at time.Time, service, ip string) error
 	UpdateMailboxQuotaUsage(ctx context.Context, email string, usedBytes, messages int64) error
 	CountMailboxesByDomain(ctx context.Context, domainName string) (uint32, uint64, error)
 	DeleteMailbox(ctx context.Context, email string) error
@@ -118,6 +120,7 @@ type TOTPStore interface {
 	GetTOTP(ctx context.Context, account string) (*domain.TOTPState, error)
 	UpsertTOTP(ctx context.Context, st *domain.TOTPState) error
 	DisableTOTP(ctx context.Context, account string) error
+	ResetSOGoTOTP(ctx context.Context, email string) (bool, error)
 }
 
 // APIKeyStore gestiona claves API con permisos acotados.

@@ -10,6 +10,7 @@ mail_uid = vmail
 mail_gid = vmail
 first_valid_uid = 2000
 last_valid_uid = 2000
+mail_max_userip_connections = 50
 
 # Cuotas en tiempo real (Dovecot 2.4 — driver count, respetando quota_storage_size por buzón desde MariaDB)
 # y carpetas compartidas IMAP ACL (RFC 4314 — SOGo / clientes IMAP)
@@ -22,6 +23,35 @@ protocol imap {
   mail_plugins {
     imap_quota = yes
     imap_acl = yes
+    imap_sieve = yes
+  }
+}
+
+# Aprendizaje automático Spam/Ham (Dovecot 2.4 imapsieve -> Rspamd rspamc)
+sieve_plugins {
+  sieve_imapsieve = yes
+  sieve_extprograms = yes
+}
+sieve_global_extensions {
+  vnd.dovecot.pipe = yes
+}
+sieve_pipe_bin_dir = /etc/dovecot/sieve/bin
+
+mailbox Junk {
+  sieve_script report_spam {
+    type = before
+    cause = copy
+    driver = file
+    path = /etc/dovecot/sieve/imapsieve/report-spam.sieve
+  }
+}
+
+imapsieve_from Junk {
+  sieve_script report_ham {
+    type = before
+    cause = copy
+    driver = file
+    path = /etc/dovecot/sieve/imapsieve/report-ham.sieve
   }
 }
 

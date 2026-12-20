@@ -76,6 +76,34 @@ func OutlookAutodiscoverXML(domainName, mailHostname, emailAddress string) strin
 `, h, e, h, e, d)
 }
 
+// MobileSyncAutodiscoverXML devuelve la respuesta /autodiscover/autodiscover.xml
+// para clientes Exchange ActiveSync (Samsung Mail, Android, iOS, Outlook).
+func MobileSyncAutodiscoverXML(domainName, mailHostname, emailAddress string) string {
+	d := html.EscapeString(domainName)
+	h := html.EscapeString(mailHostname)
+	e := html.EscapeString(emailAddress)
+	return fmt.Sprintf(`<?xml version="1.0" encoding="utf-8"?>
+<Autodiscover xmlns="http://schemas.microsoft.com/exchange/autodiscover/responseschema/2006">
+  <Response xmlns="http://schemas.microsoft.com/exchange/autodiscover/mobilesync/responseschema/2006">
+    <Culture>es:es</Culture>
+    <User>
+      <DisplayName>%s</DisplayName>
+      <EMailAddress>%s</EMailAddress>
+    </User>
+    <Action>
+      <Settings>
+        <Server>
+          <Type>MobileSync</Type>
+          <Url>https://%s/Microsoft-Server-ActiveSync</Url>
+          <Name>https://%s/Microsoft-Server-ActiveSync</Name>
+        </Server>
+      </Settings>
+    </Action>
+  </Response>
+</Autodiscover>
+`, d, e, h, h)
+}
+
 // AppleMobileConfig devuelve un perfil .mobileconfig descargable para iOS y macOS.
 func AppleMobileConfig(domainName, mailHostname, emailAddress string) string {
 	d := html.EscapeString(domainName)

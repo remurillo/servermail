@@ -10,8 +10,10 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"servermail.es/servermail/internal/agentproto"
@@ -19,6 +21,7 @@ import (
 	"servermail.es/servermail/internal/ldapcfg"
 	"servermail.es/servermail/internal/quarantine"
 	"servermail.es/servermail/internal/rspamdpolicy"
+	"servermail.es/servermail/internal/sysconfig"
 	"servermail.es/servermail/internal/webmail"
 )
 
@@ -36,6 +39,15 @@ func syncRspamdPolicy(ctx context.Context, snap rspamdpolicy.PolicySnapshot) err
 			}
 			return nil
 		})
+	}
+	// Gestionar cron de auto-limpieza Trash/Junk (doveadm expunge)
+	const expungeCronPath = "/etc/cron.d/servermail-expunge"
+	if cronBody := rspamdpolicy.RenderExpungeCron(snap.Global.TrashRetentionDays, snap.Global.JunkRetentionDays); cronBody != "" {
+		if _, err := os.Stat("/etc/cron.d"); err == nil {
+			_ = os.WriteFile(expungeCronPath, []byte(cronBody), 0o644)
+		}
+	} else {
+		_ = os.Remove(expungeCronPath)
 	}
 	// Aplicar límites Postfix si están configurados en la política global
 	if snap.Global.Throttle.Enabled {
@@ -376,9 +388,10 @@ func inspectWebmailStatus(ctx context.Context, cfg webmail.ServerConfig) webmail
 		allowed = []string{}
 	}
 	return webmail.ServerStatus{
-		DefaultEngine:  cfg.DefaultEngine,
-		EnableFail2Ban: cfg.EnableFail2Ban,
-		RestrictByIP:   cfg.RestrictByIP,
+		DefaultEngine:      cfg.DefaultEngine,
+		EnableFail2Ban:     cfg.EnableFail2Ban,
+		SOGoIsolateDomains: cfg.SOGoIsolateDomains,
+		RestrictByIP:       cfg.RestrictByIP,
 		AllowedIPs:     allowed,
 		PHPFPMDetected: phpSock,
 		Roundcube: webmail.EngineStatus{
@@ -452,7 +465,7 @@ func configureWebmail(ctx context.Context, cfg webmail.ServerConfig) (webmail.Se
 		}
 	}
 
-	// 2. SOGo (Debian/Ubuntu apt o Fedora/RHEL dnf + memcached + MariaDB sogo_view {SSHA512})
+	// 2. SOGo (Debian/Ubuntu apt o Fedora/RHEL dnf + sogo-activesync + memcached + MariaDB sogo_view {SSHA512})
 	if cfg.SOGoEnabled {
 		if _, err := os.Stat("/usr/sbin/sogod"); os.IsNotExist(err) {
 			if isRPM {
@@ -461,7 +474,11 @@ func configureWebmail(ctx context.Context, cfg webmail.ServerConfig) (webmail.Se
 						return webmail.ServerStatus{}, err
 					}
 				}
-				if err := pkgInstallNonInteractive(ctx, "sogo", "sope49-gdl1-mysql", "memcached"); err != nil {
+				sogoPkgs := []string{"sogo", "sope49-gdl1-mysql", "memcached"}
+				if aptHasCandidate(ctx, "sogo-activesync") {
+					sogoPkgs = append(sogoPkgs, "sogo-activesync")
+				}
+				if err := pkgInstallNonInteractive(ctx, sogoPkgs...); err != nil {
 					return webmail.ServerStatus{}, err
 				}
 			} else {
@@ -472,18 +489,36 @@ func configureWebmail(ctx context.Context, cfg webmail.ServerConfig) (webmail.Se
 				}
 				sogoPkgs := []string{"sogo", "memcached"}
 				if aptHasCandidate(ctx, "sope4.9-gdl1-mysql") {
-					sogoPkgs = []string{"sogo", "sope4.9-gdl1-mysql", "memcached"}
+					sogoPkgs = append(sogoPkgs, "sope4.9-gdl1-mysql")
+				}
+				if aptHasCandidate(ctx, "sogo-activesync") {
+					sogoPkgs = append(sogoPkgs, "sogo-activesync")
 				}
 				if err := pkgInstallNonInteractive(ctx, sogoPkgs...); err != nil {
 					return webmail.ServerStatus{}, err
 				}
 			}
+		} else if _, installed := dpkgVersion(ctx, "sogo-activesync"); !installed && aptHasCandidate(ctx, "sogo-activesync") {
+			// Si SOGo ya estaba instalado de una versión previa, instalar el módulo Exchange ActiveSync
+			_ = pkgInstallNonInteractive(ctx, "sogo-activesync")
 		}
 		if err := os.MkdirAll(filepath.Dir(p.SOGoConfFile), 0o755); err != nil {
 			return webmail.ServerStatus{}, err
 		}
-		if err := os.WriteFile(p.SOGoConfFile, []byte(webmail.RenderSOGoConfig(cfg.DBUser, cfg.DBPass, cfg.DBName)), 0o640); err != nil {
+		if err := os.WriteFile(p.SOGoConfFile, []byte(webmail.RenderSOGoConfigWithOptions(cfg.DBUser, cfg.DBPass, cfg.DBName, cfg.SOGoIsolateDomains)), 0o640); err != nil {
 			return webmail.ServerStatus{}, fmt.Errorf("write sogo.conf: %w", err)
+		}
+		// Fijar PREFORK=15 en /etc/default/sogo (Debian/Ubuntu) o /etc/sysconfig/sogo (RHEL/Fedora)
+		// para que la unidad systemd no limite sogod a 3 workers y bloquee Exchange ActiveSync.
+		sogoEnvPath := "/etc/default/sogo"
+		if isRPM {
+			sogoEnvPath = "/etc/sysconfig/sogo"
+		}
+		_ = os.MkdirAll(filepath.Dir(sogoEnvPath), 0o755)
+		_ = os.WriteFile(sogoEnvPath, []byte(webmail.RenderSOGoEnvFile(webmail.SOGoDefaultWorkers)), 0o644)
+		// Activar cron de expiración de sesiones y alarmas por email de SOGo
+		if _, err := os.Stat("/etc/cron.d"); err == nil {
+			_ = os.WriteFile("/etc/cron.d/servermail-sogo", []byte(webmail.RenderSOGoCron()), 0o644)
 		}
 		_ = os.MkdirAll("/var/log/sogo", 0o750)
 		if f, err := os.OpenFile("/var/log/sogo/sogo.log", os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o640); err == nil {
@@ -507,7 +542,8 @@ func configureWebmail(ctx context.Context, cfg webmail.ServerConfig) (webmail.Se
 			}
 		}
 	} else if _, err := os.Stat("/usr/sbin/sogod"); err == nil {
-		// Si SOGo está instalado pero desactivado (OFF), detener el servicio para liberar RAM
+		// Si SOGo está instalado pero desactivado (OFF), detener el servicio y retirar su cron
+		_ = os.Remove("/etc/cron.d/servermail-sogo")
 		_ = runCmd(ctx, 20*time.Second, "systemctl", "disable", "--now", detectSOGoUnit())
 	}
 
@@ -615,9 +651,9 @@ func uninstallWebmailEngine(ctx context.Context, engine string) error {
 		_ = runCmd(ctx, 20*time.Second, "systemctl", "disable", "--now", detectSOGoUnit())
 		var candidates []string
 		if isRPM {
-			candidates = []string{"sogo", "sope49-gdl1-mysql"}
+			candidates = []string{"sogo-activesync", "sogo", "sope49-gdl1-mysql"}
 		} else {
-			candidates = []string{"sogo", "sope4.9-gdl1-mysql"}
+			candidates = []string{"sogo-activesync", "sogo", "sope4.9-gdl1-mysql"}
 		}
 		var installed []string
 		for _, pkg := range candidates {
@@ -631,6 +667,7 @@ func uninstallWebmailEngine(ctx context.Context, engine string) error {
 			}
 		}
 		_ = os.Remove(p.SOGoConfFile)
+		_ = os.Remove("/etc/cron.d/servermail-sogo")
 		_ = os.Remove("/etc/yum.repos.d/servermail-sogo-fedora.repo")
 		_ = os.Remove("/etc/yum.repos.d/servermail-sogo-el.repo")
 		_ = os.Remove(sogoAptListPath)
@@ -650,6 +687,311 @@ func uninstallWebmailEngine(ctx context.Context, engine string) error {
 	default:
 		return fmt.Errorf("motor webmail no soportado para desinstalar: %q (usa roundcube, sogo o snappymail)", engine)
 	}
+}
+
+var safeEmailLocalRe = regexp.MustCompile(`^[a-zA-Z0-9._%+-]+$`)
+
+func validateMailboxEmail(email string) (string, error) {
+	email = strings.ToLower(strings.TrimSpace(email))
+	parts := strings.Split(email, "@")
+	if len(parts) != 2 || len(parts[0]) == 0 || len(parts[0]) > 64 || !safeEmailLocalRe.MatchString(parts[0]) {
+		return "", fmt.Errorf("email inválido: %q", email)
+	}
+	if err := sysconfig.ValidateHostname(parts[1]); err != nil {
+		return "", fmt.Errorf("dominio inválido en email %q: %w", email, err)
+	}
+	return email, nil
+}
+
+func runCmdAsUser(ctx context.Context, username string, timeout time.Duration, bin string, args ...string) (string, error) {
+	u, err := user.Lookup(username)
+	if err != nil {
+		return "", fmt.Errorf("usuario %s no encontrado: %w", username, err)
+	}
+	uid, err := strconv.ParseUint(u.Uid, 10, 32)
+	if err != nil {
+		return "", err
+	}
+	gid, err := strconv.ParseUint(u.Gid, 10, 32)
+	if err != nil {
+		return "", err
+	}
+	cmdCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	cmd := exec.CommandContext(cmdCtx, bin, args...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{
+		Credential: &syscall.Credential{
+			Uid: uint32(uid),
+			Gid: uint32(gid),
+		},
+	}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return strings.TrimSpace(string(out)), fmt.Errorf("%s: %w (%s)", bin, err, strings.TrimSpace(string(out)))
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+// resetSOGo2FA desactiva el doble factor (TOTP) en SOGo mediante sogo-tool, limpia claves
+// heredadas (SOGoGoogleAuthenticatorEnabled), reinicia memcached para invalidar la caché
+// y consulta si existe algún bloqueo activo en el jail Fail2Ban servermail-sogo.
+func resetSOGo2FA(ctx context.Context, rawEmail string) (agentproto.SOGoReset2FAResult, error) {
+	email, err := validateMailboxEmail(rawEmail)
+	if err != nil {
+		return agentproto.SOGoReset2FAResult{}, err
+	}
+	res := agentproto.SOGoReset2FAResult{
+		Email:  email,
+		Method: "none",
+	}
+	_, sogodErr := os.Stat("/usr/sbin/sogod")
+	_, sogoToolErr := os.Stat("/usr/sbin/sogo-tool")
+	res.SOGoInstalled = sogodErr == nil || sogoToolErr == nil
+
+	if sogoToolErr == nil {
+		if _, err := runCmdAsUser(ctx, "sogo", 20*time.Second, "/usr/sbin/sogo-tool",
+			"user-preferences", "set", "defaults", email, "SOGoTOTPEnabled", `{"SOGoTOTPEnabled":0}`); err == nil {
+			res.SOGoReset = true
+			res.Method = "sogo-tool"
+			// Limpiar clave heredada de versiones antiguas para evitar avisos [WARN] en sogo.log
+			_, _ = runCmdAsUser(ctx, "sogo", 15*time.Second, "/usr/sbin/sogo-tool",
+				"user-preferences", "unset", "defaults", email, "SOGoGoogleAuthenticatorEnabled")
+		}
+	}
+
+	if res.SOGoInstalled {
+		if err := runCmd(ctx, 15*time.Second, "systemctl", "restart", "memcached"); err == nil {
+			res.MemcachedRestarted = true
+		}
+	}
+
+	// Comprobar (best-effort) si hay IPs bloqueadas actualmente en el jail servermail-sogo
+	if out, err := runCmdOut(ctx, 5*time.Second, "fail2ban-client", "status", "servermail-sogo"); err == nil {
+		for _, ln := range strings.Split(out, "\n") {
+			if idx := strings.Index(ln, "Banned IP list:"); idx >= 0 {
+				fields := strings.Fields(strings.TrimSpace(ln[idx+len("Banned IP list:"):]))
+				if len(fields) > 0 {
+					res.Fail2BanBannedIPs = fields
+				}
+				break
+			}
+		}
+	}
+	return res, nil
+}
+
+var dovecotLoginRe = regexp.MustCompile(`(?i)\b(imap|pop3|managesieve)-login:\s+Logged in:\s+user=<([^>]+)>.*?\brip=([0-9a-fA-F.:]+)`)
+
+// collectLastLogins lee los accesos recientes en journalctl de Dovecot (sin depender de plugins dict SQL)
+// y devuelve el último login por cuenta con protocolo e IP.
+func collectLastLogins(ctx context.Context) agentproto.LastLoginsResult {
+	out, err := runCmdOut(ctx, 10*time.Second, "journalctl", "-u", "dovecot", "--since", "2 hours ago", "-o", "short-iso", "--no-pager")
+	if err != nil || strings.TrimSpace(out) == "" {
+		return agentproto.LastLoginsResult{Events: []agentproto.LastLoginEvent{}}
+	}
+	latest := make(map[string]agentproto.LastLoginEvent)
+	for _, ln := range strings.Split(out, "\n") {
+		m := dovecotLoginRe.FindStringSubmatch(ln)
+		if len(m) < 4 {
+			continue
+		}
+		svc := strings.ToLower(m[1])
+		email := strings.ToLower(strings.TrimSpace(m[2]))
+		ip := strings.TrimSpace(m[3])
+		if !strings.Contains(email, "@") {
+			continue
+		}
+		ts := time.Now().UTC()
+		if fields := strings.Fields(ln); len(fields) > 0 {
+			if t, err := time.Parse("2006-01-02T15:04:05-0700", fields[0]); err == nil {
+				ts = t.UTC()
+			} else if t, err := time.Parse(time.RFC3339, fields[0]); err == nil {
+				ts = t.UTC()
+			}
+		}
+		prev, exists := latest[email]
+		if !exists {
+			latest[email] = agentproto.LastLoginEvent{Email: email, Service: svc, IP: ip, At: ts.Format(time.RFC3339)}
+			continue
+		}
+		if prevT, err := time.Parse(time.RFC3339, prev.At); err != nil || ts.After(prevT) {
+			latest[email] = agentproto.LastLoginEvent{Email: email, Service: svc, IP: ip, At: ts.Format(time.RFC3339)}
+		}
+	}
+	events := make([]agentproto.LastLoginEvent, 0, len(latest))
+	for _, ev := range latest {
+		events = append(events, ev)
+	}
+	return agentproto.LastLoginsResult{Events: events}
+}
+
+var (
+	safeRelayHostRe = regexp.MustCompile(`^\[?[a-zA-Z0-9.-]+\]?(:[0-9]{1,5})?$`)
+	safeMasterUsrRe = regexp.MustCompile(`^[a-zA-Z0-9._-]{3,48}$`)
+)
+
+// syncPostfixAuthRelays configura sender_dependent_relayhost_maps y smtp_sasl_password_maps en Postfix.
+func syncPostfixAuthRelays(ctx context.Context, p agentproto.PostfixSyncRelaysPayload) error {
+	const (
+		relayMapPath = "/etc/postfix/sender_relay"
+		saslMapPath  = "/etc/postfix/sasl_passwd"
+	)
+	if len(p.Rules) == 0 {
+		_ = os.Remove(relayMapPath)
+		_ = os.Remove(relayMapPath + ".db")
+		_ = os.Remove(saslMapPath)
+		_ = os.Remove(saslMapPath + ".db")
+		_ = runCmd(ctx, 10*time.Second, "postconf", "-e",
+			"sender_dependent_relayhost_maps=",
+			"smtp_sasl_auth_enable=no",
+			"smtp_sasl_password_maps=",
+			"smtp_sender_dependent_authentication=no",
+		)
+		return reloadServices(ctx, []string{"postfix"})
+	}
+
+	var relaySB, saslSB strings.Builder
+	relaySB.WriteString("# Gestionado automáticamente por ServerMail — Relays salientes por dominio\n")
+	saslSB.WriteString("# Gestionado automáticamente por ServerMail — Credenciales SMTP SASL por dominio\n")
+	hasAuth := false
+	for _, r := range p.Rules {
+		dom := strings.ToLower(strings.TrimSpace(r.Domain))
+		if err := sysconfig.ValidateHostname(dom); err != nil {
+			return fmt.Errorf("dominio inválido en relay: %q", r.Domain)
+		}
+		host := strings.TrimSpace(r.RelayHost)
+		if !safeRelayHostRe.MatchString(host) {
+			return fmt.Errorf("relay_host inválido (usa ej. [email-smtp.eu-west-1.amazonaws.com]:587): %q", host)
+		}
+		fmt.Fprintf(&relaySB, "@%s %s\n", dom, host)
+		u := strings.TrimSpace(r.Username)
+		pw := r.Password
+		if strings.ContainsAny(u+pw, "\r\n") {
+			return fmt.Errorf("credenciales relay contienen saltos de línea no permitidos")
+		}
+		if u != "" {
+			fmt.Fprintf(&saslSB, "@%s %s:%s\n", dom, u, pw)
+			hasAuth = true
+		}
+	}
+
+	if err := os.WriteFile(relayMapPath, []byte(relaySB.String()), 0o644); err != nil {
+		return fmt.Errorf("write %s: %w", relayMapPath, err)
+	}
+	if err := runCmd(ctx, 10*time.Second, "postmap", relayMapPath); err != nil {
+		return fmt.Errorf("postmap %s: %w", relayMapPath, err)
+	}
+	if err := os.WriteFile(saslMapPath, []byte(saslSB.String()), 0o600); err != nil {
+		return fmt.Errorf("write %s: %w", saslMapPath, err)
+	}
+	if err := runCmd(ctx, 10*time.Second, "postmap", saslMapPath); err != nil {
+		return fmt.Errorf("postmap %s: %w", saslMapPath, err)
+	}
+	_ = os.Chmod(saslMapPath+".db", 0o600)
+
+	args := []string{
+		"-e",
+		"sender_dependent_relayhost_maps=hash:" + relayMapPath,
+		"smtp_tls_security_level=may",
+	}
+	if hasAuth {
+		args = append(args,
+			"smtp_sasl_auth_enable=yes",
+			"smtp_sasl_password_maps=hash:"+saslMapPath,
+			"smtp_sasl_security_options=noanonymous",
+			"smtp_sender_dependent_authentication=yes",
+		)
+	} else {
+		args = append(args,
+			"smtp_sasl_auth_enable=no",
+			"smtp_sasl_password_maps=",
+			"smtp_sender_dependent_authentication=no",
+		)
+	}
+	if err := runCmd(ctx, 10*time.Second, "postconf", args...); err != nil {
+		return fmt.Errorf("postconf relays: %w", err)
+	}
+	return reloadServices(ctx, []string{"postfix"})
+}
+
+// applyDovecotMasterUser activa o desactiva un Master User en Dovecot (compatible 2.3 y 2.4+)
+// para migraciones con imapsync o auditoría sin conocer contraseñas de usuarios.
+func applyDovecotMasterUser(ctx context.Context, p agentproto.DovecotMasterUserPayload) (agentproto.DovecotMasterUserResult, error) {
+	const (
+		masterConf  = "/etc/dovecot/servermail.d/40-master-user.conf"
+		masterUsers = "/etc/dovecot/master-users"
+	)
+	sep := strings.TrimSpace(p.Separator)
+	if sep != "*" && sep != "#" && sep != "!" {
+		sep = "*"
+	}
+	if !p.Enabled {
+		_ = os.Remove(masterConf)
+		_ = os.Remove(masterUsers)
+		_ = reloadServices(ctx, []string{"dovecot"})
+		return agentproto.DovecotMasterUserResult{Enabled: false, Separator: sep}, nil
+	}
+
+	usr := strings.TrimSpace(p.Username)
+	if !safeMasterUsrRe.MatchString(usr) {
+		return agentproto.DovecotMasterUserResult{}, fmt.Errorf("usuario master inválido (3-48 caracteres alfanuméricos, ., _, -): %q", usr)
+	}
+	if strings.TrimSpace(p.PasswordHash) != "" {
+		if strings.ContainsAny(p.PasswordHash, "\r\n:") {
+			return agentproto.DovecotMasterUserResult{}, fmt.Errorf("hash de contraseña master inválido")
+		}
+		line := fmt.Sprintf("%s:%s\n", usr, strings.TrimSpace(p.PasswordHash))
+		if err := os.WriteFile(masterUsers, []byte(line), 0o640); err != nil {
+			return agentproto.DovecotMasterUserResult{}, fmt.Errorf("write %s: %w", masterUsers, err)
+		}
+		if g, err := user.LookupGroup("dovecot"); err == nil {
+			if gid, err := strconv.Atoi(g.Gid); err == nil {
+				_ = os.Chown(masterUsers, 0, gid)
+			}
+		}
+	} else if _, err := os.Stat(masterUsers); os.IsNotExist(err) {
+		return agentproto.DovecotMasterUserResult{}, fmt.Errorf("indica una contraseña inicial para crear el Master User")
+	}
+
+	var confBody string
+	if isDovecot24(ctx) {
+		confBody = fmt.Sprintf(`# Gestionado automáticamente por ServerMail — Dovecot Master User (Dovecot 2.4+)
+auth_master_user_separator = %s
+passdb passwd-file {
+  master = yes
+  passwd_file_path = %s
+  result_success = continue
+}
+`, sep, masterUsers)
+	} else {
+		confBody = fmt.Sprintf(`# Gestionado automáticamente por ServerMail — Dovecot Master User (Dovecot 2.3)
+auth_master_user_separator = %s
+passdb {
+  driver = passwd-file
+  args = %s
+  master = yes
+  pass = yes
+}
+`, sep, masterUsers)
+	}
+	if err := os.MkdirAll(filepath.Dir(masterConf), 0o755); err != nil {
+		return agentproto.DovecotMasterUserResult{}, err
+	}
+	if err := os.WriteFile(masterConf, []byte(confBody), 0o644); err != nil {
+		return agentproto.DovecotMasterUserResult{}, fmt.Errorf("write %s: %w", masterConf, err)
+	}
+	if err := runCmd(ctx, 10*time.Second, "doveconf", "-n"); err != nil {
+		_ = os.Remove(masterConf)
+		return agentproto.DovecotMasterUserResult{}, fmt.Errorf("validación doveconf fallida para Master User: %w", err)
+	}
+	if err := reloadServices(ctx, []string{"dovecot"}); err != nil {
+		return agentproto.DovecotMasterUserResult{}, err
+	}
+	return agentproto.DovecotMasterUserResult{
+		Enabled:   true,
+		Username:  usr,
+		Separator: sep,
+	}, nil
 }
 
 func isDovecot24(ctx context.Context) bool {

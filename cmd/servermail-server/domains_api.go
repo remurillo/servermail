@@ -228,9 +228,21 @@ func (a *serverApp) handleDomainSubroutes(w http.ResponseWriter, r *http.Request
 			wmSrv := a.loadWebmailServerConfig(r.Context())
 			effWM := webmail.ResolveDomainEngine(d.WebmailEngine, wmSrv)
 			dnsView := a.buildDNSPublicView(a.loadDNSProviderMultiConfig(r.Context()))
+			var sslDNSNames []string
+			if d.SSLStatus == domain.SSLStatusActive || d.SSLStatus == domain.SSLStatusExpiring {
+				inspCtx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+				var insp agentproto.SSLResult
+				if err := a.agentClient.Call(inspCtx, agentproto.ActionDomainInspectSSL, agentproto.DomainInspectSSLPayload{
+					MailHostname: d.MailHostname,
+				}, &insp); err == nil && insp.Active {
+					sslDNSNames = insp.DNSNames
+				}
+				cancel()
+			}
 			writeJSON(w, http.StatusOK, map[string]any{
 				"domain":               d,
 				"dns_records":          records,
+				"ssl_dns_names":        sslDNSNames,
 				"effective_webmail":    effWM,
 				"server_webmail":       wmSrv,
 				"dns_providers":        dnsView["configured_providers"],
@@ -602,13 +614,17 @@ func (a *serverApp) handleThunderbirdAutoconfig(w http.ResponseWriter, r *http.R
 	_, _ = w.Write([]byte(autoconfig.ThunderbirdXML(domName, mailHost)))
 }
 
-// handleOutlookAutodiscover sirve /autodiscover/autodiscover.xml.
+// handleOutlookAutodiscover sirve /autodiscover/autodiscover.xml (tanto Outlook IMAP/SMTP como Exchange ActiveSync MobileSync).
 func (a *serverApp) handleOutlookAutodiscover(w http.ResponseWriter, r *http.Request) {
 	email := r.URL.Query().Get("email")
+	isMobileSync := false
 	if r.Body != nil {
 		b, _ := io.ReadAll(io.LimitReader(r.Body, 16*1024))
 		if m := emailExtractRe.FindSubmatch(b); len(m) == 2 {
 			email = strings.TrimSpace(string(m[1]))
+		}
+		if strings.Contains(strings.ToLower(string(b)), "mobilesync/responseschema/2006") {
+			isMobileSync = true
 		}
 	}
 	domName, mailHost := a.resolveAutoconfigDomain(r, email)
@@ -616,6 +632,10 @@ func (a *serverApp) handleOutlookAutodiscover(w http.ResponseWriter, r *http.Req
 		email = "user@" + domName
 	}
 	w.Header().Set("Content-Type", "application/xml; charset=utf-8")
+	if isMobileSync {
+		_, _ = w.Write([]byte(autoconfig.MobileSyncAutodiscoverXML(domName, mailHost, email)))
+		return
+	}
 	_, _ = w.Write([]byte(autoconfig.OutlookAutodiscoverXML(domName, mailHost, email)))
 }
 

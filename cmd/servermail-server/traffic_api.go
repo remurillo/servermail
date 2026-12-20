@@ -42,6 +42,22 @@ func (a *serverApp) handleAntispamPolicy(w http.ResponseWriter, r *http.Request,
 		if pol.MailLogRetentionDay < 1 {
 			pol.MailLogRetentionDay = 30
 		}
+		if pol.TrashRetentionDays < 0 {
+			pol.TrashRetentionDays = 0
+		}
+		if pol.TrashRetentionDays > 3650 {
+			pol.TrashRetentionDays = 3650
+		}
+		if pol.JunkRetentionDays < 0 {
+			pol.JunkRetentionDays = 0
+		}
+		if pol.JunkRetentionDays > 3650 {
+			pol.JunkRetentionDays = 3650
+		}
+		pol.BlockedExtensions = rspamdpolicy.SanitizeBlockedExtensions(pol.BlockedExtensions)
+		if len(pol.BlockedExtensions) == 0 {
+			pol.BlockedExtensions = domain.DefaultBlockedExtensions()
+		}
 		if err := a.saveGlobalAntispamPolicy(r.Context(), pol); err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return

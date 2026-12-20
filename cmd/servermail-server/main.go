@@ -30,7 +30,7 @@ import (
 	"servermail.es/servermail/web"
 )
 
-const version = "2.1.2"
+const version = "2.2.0"
 
 type serverApp struct {
 	configPath  string
@@ -195,6 +195,8 @@ func main() {
 	// Fase 6 — Webmail opcional, Integraciones API DNS (Cloudflare), LDAP y Módulos opcionales (Logwatch/Netdata)
 	mux.HandleFunc("/api/v1/extras/webmail", app.requireGlobalAdmin(app.handleWebmail))
 	mux.HandleFunc("/api/v1/extras/webmail/uninstall", app.requireGlobalAdmin(app.handleWebmailUninstall))
+	mux.HandleFunc("/api/v1/extras/smtp-relays", app.requireGlobalAdmin(app.handleSMTPRelays))
+	mux.HandleFunc("/api/v1/extras/master-user", app.requireGlobalAdmin(app.handleMasterUser))
 	mux.HandleFunc("/api/v1/modules", app.requireGlobalAdmin(app.handleModules))
 	mux.HandleFunc("/api/v1/modules/", app.requireGlobalAdmin(app.handleModules))
 	mux.HandleFunc("/api/v1/integrations/dns", app.requireGlobalAdmin(app.handleDNSIntegration))
@@ -205,7 +207,8 @@ func main() {
 	mux.HandleFunc("/api/v1/domains", app.requireAdmin(app.handleDomainsRoot))
 	mux.HandleFunc("/api/v1/domains/", app.requireAdmin(app.handleDomainSubroutes))
 
-	// Endpoints públicos de Autoconfig (Thunderbird) y Autodiscover (Outlook)
+	// Endpoints públicos de Autoconfig (Thunderbird/Android) y Autodiscover (Outlook/Exchange ActiveSync)
+	mux.HandleFunc("/mail/config-v1.1.xml", app.handleThunderbirdAutoconfig)
 	mux.HandleFunc("/.well-known/autoconfig/mail/config-v1.1.xml", app.handleThunderbirdAutoconfig)
 	mux.HandleFunc("/autodiscover/autodiscover.xml", app.handleOutlookAutodiscover)
 	mux.HandleFunc("/Autodiscover/Autodiscover.xml", app.handleOutlookAutodiscover)
@@ -252,6 +255,7 @@ func main() {
 	go app.startAlertsMonitor(ctx)
 	go app.startRBLDailyMonitor(ctx)
 	go app.startQuotaSyncLoop(ctx)
+	go app.startLastLoginSyncLoop(ctx)
 
 	go func() {
 		<-ctx.Done()
@@ -522,19 +526,21 @@ func (a *serverApp) handleLogin(w http.ResponseWriter, r *http.Request) {
 				}
 				verified2FA = true
 			}
-			_ = a.db.UpdateMailboxLastLogin(r.Context(), mb.Email)
+			_ = a.db.UpdateMailboxLastLoginDetails(r.Context(), mb.Email, time.Now().UTC(), "portal", realClientIP(r))
 			token, err := a.tokens.IssueMailboxWithOptions(mb, verified2FA, body.RememberMe)
 			if err != nil {
 				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to issue token"})
 				return
 			}
 			_, totpOn := a.isTOTPEnabled(r.Context(), mb.Email)
+			mustChange := mb.MustChangePassword || (mb.PasswordExpiresAt != nil && time.Now().UTC().After(*mb.PasswordExpiresAt))
 			writeJSON(w, http.StatusOK, map[string]any{
 				"token":                token,
 				"username":             mb.Email,
 				"role":                 domain.RoleMailboxUser,
 				"managed_domains":      []string{mb.Domain},
-				"must_change_password": false,
+				"must_change_password": mustChange,
+				"password_expires_at":  mb.PasswordExpiresAt,
 				"totp_enabled":         totpOn,
 				"remember_me":          body.RememberMe,
 			})

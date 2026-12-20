@@ -290,6 +290,38 @@ func (a *serverApp) handleModules(w http.ResponseWriter, r *http.Request, claims
 		})
 		writeJSON(w, http.StatusOK, map[string]any{"unbound": ubStatus})
 
+	case "clamav":
+		if r.Method != http.MethodPost && r.Method != http.MethodPut {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+			return
+		}
+		var clamCfg modules.ClamAVConfig
+		if err := json.NewDecoder(r.Body).Decode(&clamCfg); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+			return
+		}
+		if err := modules.ValidateClamAVConfig(&clamCfg); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 480*time.Second)
+		defer cancel()
+		var clamStatus modules.ClamAVStatus
+		if err := a.agentClient.Call(ctx, agentproto.ActionModulesApplyClamAV, clamCfg, &clamStatus); err != nil {
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+			return
+		}
+		full := a.loadModulesConfig(r.Context())
+		full.ClamAV = clamCfg
+		a.saveModulesConfig(r.Context(), full)
+		a.recordAudit(r.Context(), r, claims.Sub, "modules.clamav.apply", "clamav", map[string]any{
+			"enabled":          clamCfg.Enabled,
+			"integrate_rspamd": clamCfg.IntegrateRspamd,
+			"action":           clamCfg.Action,
+			"max_size_mb":      clamCfg.MaxSizeMB,
+		})
+		writeJSON(w, http.StatusOK, map[string]any{"clamav": clamStatus})
+
 	case "uninstall":
 		if r.Method != http.MethodPost {
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
@@ -301,8 +333,8 @@ func (a *serverApp) handleModules(w http.ResponseWriter, r *http.Request, claims
 			return
 		}
 		mod := strings.ToLower(strings.TrimSpace(body.Module))
-		if mod != "fail2ban" && mod != "logwatch" && mod != "netdata" && mod != "unbound" {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "módulo inválido (usa fail2ban, logwatch, netdata o unbound)"})
+		if mod != "fail2ban" && mod != "logwatch" && mod != "netdata" && mod != "unbound" && mod != "clamav" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "módulo inválido (usa fail2ban, logwatch, netdata, unbound o clamav)"})
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 240*time.Second)
@@ -321,6 +353,8 @@ func (a *serverApp) handleModules(w http.ResponseWriter, r *http.Request, claims
 			full.Netdata.Enabled = false
 		case "unbound":
 			full.Unbound.Enabled = false
+		case "clamav":
+			full.ClamAV.Enabled = false
 		}
 		a.saveModulesConfig(r.Context(), full)
 		if mod == "unbound" {

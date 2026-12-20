@@ -56,8 +56,14 @@ func TestModularSNIAndNginxGeneration(t *testing.T) {
 		t.Fatalf("unexpected vmail_ssl.map content:\n%s", string(mapBytes))
 	}
 
-	if _, err := WriteNginxDomainVhost(paths, "example.com", "mail.example.com", true); err != nil {
+	vhostPath, err := WriteNginxDomainVhost(paths, "example.com", "mail.example.com", true)
+	if err != nil {
 		t.Fatalf("WriteNginxDomainVhost: %v", err)
+	}
+	vhostBytes, _ := os.ReadFile(vhostPath)
+	if !strings.Contains(string(vhostBytes), "location = /mail/config-v1.1.xml") ||
+		!strings.Contains(string(vhostBytes), "autoconfig.example.com autodiscover.example.com") {
+		t.Fatalf("expected autoconfig/autodiscover routes in nginx vhost:\n%s", string(vhostBytes))
 	}
 	if _, err := os.Lstat(filepath.Join(paths.NginxEnabledDir, "servermail-mail.example.com.conf")); err != nil {
 		t.Fatalf("expected nginx enabled symlink: %v", err)
@@ -146,5 +152,54 @@ func TestCustomCertValidationAndResolution(t *testing.T) {
 	b, _ := os.ReadFile(paths.PostfixSNIMap)
 	if !strings.Contains(string(b), "custom-certs/mail.empresa.es/privkey.pem") {
 		t.Fatalf("expected custom cert in Postfix SNI map:\n%s", string(b))
+	}
+}
+
+func TestUpdateDovecotDefaultCert(t *testing.T) {
+	tmp := t.TempDir()
+	conf24 := filepath.Join(tmp, "99-servermail-24.conf")
+	orig24 := "ssl = required\nssl_server_cert_file = /etc/ssl/certs/ssl-cert-snakeoil.pem\nssl_server_key_file = /etc/ssl/private/ssl-cert-snakeoil.key\n"
+	if err := os.WriteFile(conf24, []byte(orig24), 0o640); err != nil {
+		t.Fatalf("write conf24: %v", err)
+	}
+	p24 := Paths{DovecotMainConf: conf24}
+
+	changed, err := UpdateDovecotDefaultCert(p24, "/etc/letsencrypt/live/mail.njal.es/fullchain.pem", "/etc/letsencrypt/live/mail.njal.es/privkey.pem", true)
+	if err != nil || !changed {
+		t.Fatalf("expected snakeoil to be promoted, changed=%v err=%v", changed, err)
+	}
+	if !DovecotDefaultCertPointsTo(p24, "mail.njal.es") {
+		t.Fatalf("expected DovecotDefaultCertPointsTo(mail.njal.es) == true")
+	}
+
+	// Second call with onlyIfSnakeoil=true must NOT overwrite an already-promoted real cert
+	changed2, err := UpdateDovecotDefaultCert(p24, "/etc/letsencrypt/live/mail.other.es/fullchain.pem", "/etc/letsencrypt/live/mail.other.es/privkey.pem", true)
+	if err != nil || changed2 {
+		t.Fatalf("expected no overwrite when onlyIfSnakeoil=true, changed=%v err=%v", changed2, err)
+	}
+	if !DovecotDefaultCertPointsTo(p24, "mail.njal.es") {
+		t.Fatalf("expected cert to still point to mail.njal.es")
+	}
+
+	// Forced reassignment (e.g. after deleting mail.njal.es SSL)
+	changed3, err := UpdateDovecotDefaultCert(p24, "/etc/letsencrypt/live/mail.other.es/fullchain.pem", "/etc/letsencrypt/live/mail.other.es/privkey.pem", false)
+	if err != nil || !changed3 || !DovecotDefaultCertPointsTo(p24, "mail.other.es") {
+		t.Fatalf("expected forced reassignment to mail.other.es, changed=%v err=%v", changed3, err)
+	}
+
+	// Also verify Dovecot 2.3 syntax (ssl_cert = <...)
+	conf23 := filepath.Join(tmp, "99-servermail-23.conf")
+	orig23 := "ssl = required\nssl_cert = </etc/ssl/certs/ssl-cert-snakeoil.pem\nssl_key = </etc/ssl/private/ssl-cert-snakeoil.key\n"
+	if err := os.WriteFile(conf23, []byte(orig23), 0o640); err != nil {
+		t.Fatalf("write conf23: %v", err)
+	}
+	p23 := Paths{DovecotMainConf: conf23}
+	changed23, err := UpdateDovecotDefaultCert(p23, "/etc/letsencrypt/live/mail.njal.es/fullchain.pem", "/etc/letsencrypt/live/mail.njal.es/privkey.pem", true)
+	if err != nil || !changed23 {
+		t.Fatalf("expected dovecot 2.3 update, changed=%v err=%v", changed23, err)
+	}
+	out23, _ := os.ReadFile(conf23)
+	if !strings.Contains(string(out23), "ssl_cert = </etc/letsencrypt/live/mail.njal.es/fullchain.pem") {
+		t.Fatalf("unexpected dovecot 2.3 output:\n%s", string(out23))
 	}
 }

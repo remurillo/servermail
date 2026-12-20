@@ -23,7 +23,7 @@ import (
 	"servermail.es/servermail/internal/store/mariadb"
 )
 
-const cliVersion = "2.1.2"
+const cliVersion = "2.2.0"
 
 func main() {
 	if len(os.Args) < 2 {
@@ -406,6 +406,12 @@ func runAuthReset2FA(args []string) {
 	defer cancel()
 	if err := ms.DisableTOTP(ctx, account); err != nil {
 		log.Fatalf("desactivar 2FA para %s: %v", account, err)
+	}
+	if strings.Contains(account, "@") {
+		if updated, err := ms.ResetSOGoTOTP(ctx, account); err == nil && updated {
+			_ = exec.Command("systemctl", "restart", "memcached").Run()
+			fmt.Printf("OK: 2FA (TOTP) de SOGo desactivado en MariaDB y caché memcached limpiada para '%s'.\n", account)
+		}
 	}
 	fmt.Printf("OK: 2FA (TOTP) desactivado para '%s'. Ya puedes iniciar sesión con tu contraseña.\n", account)
 }

@@ -288,9 +288,104 @@ EOF
       printf '\niterate_query = SELECT email AS user FROM mailboxes WHERE active = 1\n' >> /etc/dovecot/dovecot-sql.conf.ext
     fi
   fi
-  # SOGo: habilitar compatibilidad IMAP ACL RFC 4314 en instalaciones existentes
+  # SOGo: habilitar compatibilidad IMAP ACL RFC 4314 y Exchange ActiveSync (EAS) en instalaciones existentes
+  SOGO_NEED_RESTART=0
   if [[ -f /etc/sogo/sogo.conf ]] && ! grep -q "SOGoIMAPAclConformsToIMAPExt" /etc/sogo/sogo.conf 2>/dev/null; then
     sed -i '/SOGoIMAPServer/a\  SOGoIMAPAclStyle = rfc4314;\n  SOGoIMAPAclConformsToIMAPExt = YES;' /etc/sogo/sogo.conf || true
+    SOGO_NEED_RESTART=1
+  fi
+  if [[ -x /usr/sbin/sogod ]]; then
+    if command -v apt-get >/dev/null 2>&1; then
+      if ! dpkg-query -W -f='${Status}' sogo-activesync 2>/dev/null | grep -q "install ok installed"; then
+        if apt-cache policy sogo-activesync 2>/dev/null | grep -qE "Candidate: [^ (]"; then
+          DEBIAN_FRONTEND=noninteractive apt-get install -y sogo-activesync >/dev/null 2>&1 || true
+          SOGO_NEED_RESTART=1
+        fi
+      fi
+    elif command -v dnf >/dev/null 2>&1; then
+      if ! rpm -q sogo-activesync >/dev/null 2>&1; then
+        dnf install -y sogo-activesync >/dev/null 2>&1 || true
+        SOGO_NEED_RESTART=1
+      fi
+    fi
+    if [[ -f /etc/sogo/sogo.conf ]] && ! grep -q "SOGoMaximumPingInterval" /etc/sogo/sogo.conf 2>/dev/null; then
+      sed -i 's/WOWorkersCount = 3;/WOWorkersCount = 15;/g' /etc/sogo/sogo.conf || true
+      sed -i '/WOPort =/a\  WOWatchDogRequestTimeout = 60;\n  SOGoPasswordChangeEnabled = NO;\n  SOGoMaximumPingInterval = 3540;\n  SOGoMaximumSyncInterval = 3540;\n  SOGoInternalSyncInterval = 30;\n  SOGoMaximumSyncWindowSize = 100;\n  SOGoMaximumSyncResponseSize = 2048;' /etc/sogo/sogo.conf || true
+      SOGO_NEED_RESTART=1
+    fi
+    if [[ -f /etc/sogo/sogo.conf ]] && ! grep -q "OCSCacheFolderURL" /etc/sogo/sogo.conf 2>/dev/null; then
+      SOGO_BASE_DSN="$(sed -nE 's|^[[:space:]]*SOGoProfileURL[[:space:]]*=[[:space:]]*"([^"]+)/sogo_user_profile".*|\1|p' /etc/sogo/sogo.conf | head -n 1)"
+      if [[ -n "${SOGO_BASE_DSN}" ]]; then
+        sed -i "/OCSAdminURL/a\\  OCSCacheFolderURL = \"${SOGO_BASE_DSN}/sogo_cache_folder\";" /etc/sogo/sogo.conf || true
+        SOGO_NEED_RESTART=1
+      fi
+    fi
+    if [[ -f /etc/sogo/sogo.conf ]] && ! grep -q "SOGoPasswordChangeEnabled" /etc/sogo/sogo.conf 2>/dev/null; then
+      sed -i '/SOGoTrustProxyAuthentication/a\  SOGoPasswordChangeEnabled = NO;' /etc/sogo/sogo.conf || true
+      SOGO_NEED_RESTART=1
+    fi
+    if [[ -f /etc/sogo/sogo.conf ]] && ! grep -q "SOGoMailAuxiliaryUserAccountsEnabled" /etc/sogo/sogo.conf 2>/dev/null; then
+      sed -i '/SOGoForceExternalLoginWithEmail/a\  SOGoMailAuxiliaryUserAccountsEnabled = YES;' /etc/sogo/sogo.conf || true
+      SOGO_NEED_RESTART=1
+    fi
+    if [[ -f /etc/sogo/sogo.conf ]] && grep -q 'SOGoSMTPServer = "smtp://127.0.0.1:587' /etc/sogo/sogo.conf 2>/dev/null; then
+      sed -i 's|SOGoSMTPServer = "smtp://127.0.0.1:587[^"]*";|SOGoSMTPServer = "127.0.0.1";\n  WOSMTPTrustsUntrustedServer = YES;|g' /etc/sogo/sogo.conf || true
+      sed -i '/^[[:space:]]*SOGoSMTPAuthenticationType = PLAIN;/d' /etc/sogo/sogo.conf || true
+      SOGO_NEED_RESTART=1
+    fi
+    # Evitar que systemd limite SOGo a PREFORK=3 (bloquea ActiveSync)
+    SOGO_ENV_FILE="/etc/default/sogo"
+    if [[ ! -d /etc/default && -d /etc/sysconfig ]]; then
+      SOGO_ENV_FILE="/etc/sysconfig/sogo"
+    fi
+    if ! grep -qE '^[[:space:]]*PREFORK=' "${SOGO_ENV_FILE}" 2>/dev/null; then
+      printf '# Gestionado por ServerMail — Workers SOGo para Webmail + Exchange ActiveSync\nPREFORK=15\n' > "${SOGO_ENV_FILE}"
+      chmod 0644 "${SOGO_ENV_FILE}"
+      SOGO_NEED_RESTART=1
+    fi
+    # Cron de mantenimiento SOGo (expiración de sesiones y alarmas por email)
+    if [[ -d /etc/cron.d && ! -f /etc/cron.d/servermail-sogo ]]; then
+      cat > /etc/cron.d/servermail-sogo <<'EOF'
+# Gestionado por ServerMail — Mantenimiento SOGo (expiración de sesiones y alarmas por email)
+* * * * * sogo /usr/sbin/sogo-tool expire-sessions 60 >/dev/null 2>&1
+* * * * * sogo /usr/sbin/sogo-ealarms-notify >/dev/null 2>&1
+EOF
+      chmod 0644 /etc/cron.d/servermail-sogo
+    fi
+    if [[ -f /etc/nginx/snippets/servermail-webmail-sogo.conf ]] && ! grep -q "location = /principals" /etc/nginx/snippets/servermail-webmail-sogo.conf 2>/dev/null; then
+      cat >> /etc/nginx/snippets/servermail-webmail-sogo.conf <<'EOF'
+
+location = /principals {
+    return 301 /SOGo/dav/;
+}
+EOF
+    fi
+    if [[ -f /etc/nginx/snippets/servermail-webmail-sogo.conf ]] && ! grep -q "Microsoft-Server-ActiveSync" /etc/nginx/snippets/servermail-webmail-sogo.conf 2>/dev/null; then
+      cat >> /etc/nginx/snippets/servermail-webmail-sogo.conf <<'EOF'
+
+location ^~ /Microsoft-Server-ActiveSync {
+    proxy_pass http://127.0.0.1:20000/SOGo/Microsoft-Server-ActiveSync;
+    proxy_redirect http://127.0.0.1:20000/Microsoft-Server-ActiveSync /;
+    proxy_redirect http://127.0.0.1:20000/ /;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header Host $host;
+    proxy_set_header x-webobjects-remote-host $remote_addr;
+    proxy_set_header x-webobjects-server-protocol $scheme;
+    proxy_set_header x-webobjects-server-name $server_name;
+    proxy_set_header x-webobjects-server-url $scheme://$host;
+    proxy_set_header x-webobjects-server-port $server_port;
+    proxy_connect_timeout 75;
+    proxy_send_timeout 3600;
+    proxy_read_timeout 3600;
+    proxy_buffer_size 64k;
+    proxy_buffers 8 64k;
+    proxy_busy_buffers_size 64k;
+}
+EOF
+    fi
+  fi
+  if [[ "${SOGO_NEED_RESTART}" == "1" && -f /etc/sogo/sogo.conf ]]; then
     chgrp sogo /etc/sogo/sogo.conf 2>/dev/null || true
     chmod 0640 /etc/sogo/sogo.conf 2>/dev/null || true
     for sogo_svc in sogod sogo; do
@@ -299,6 +394,38 @@ EOF
         break
       fi
     done
+  fi
+  # Dovecot: ampliar mail_max_userip_connections a 50 en instalaciones existentes (móviles + SOGo/ActiveSync)
+  if [[ -f /etc/dovecot/conf.d/99-servermail.conf ]] && ! grep -q "mail_max_userip_connections" /etc/dovecot/conf.d/99-servermail.conf 2>/dev/null; then
+    if [[ "${DOVECOT_VER}" == 2.4* || "${DOVECOT_VER}" == 2.5* || "${DOVECOT_VER}" == 3.* ]]; then
+      sed -i '/^last_valid_uid =/a\mail_max_userip_connections = 50' /etc/dovecot/conf.d/99-servermail.conf || true
+    else
+      sed -i '/^protocol imap {/a\  mail_max_userip_connections = 50' /etc/dovecot/conf.d/99-servermail.conf || true
+    fi
+  fi
+  # Promover certificado SSL válido como fallback global en Dovecot y Postfix si todavía usan snakeoil
+  if [[ -f /etc/dovecot/conf.d/99-servermail.conf ]] && grep -q "ssl-cert-snakeoil" /etc/dovecot/conf.d/99-servermail.conf 2>/dev/null; then
+    FALLBACK_SNI=""
+    if [[ -f "/etc/dovecot/servermail.d/${HOST_FQDN}.conf" ]]; then
+      FALLBACK_SNI="/etc/dovecot/servermail.d/${HOST_FQDN}.conf"
+    else
+      for sf in /etc/dovecot/servermail.d/*.conf; do
+        if [[ -f "${sf}" ]] && grep -qE "ssl_server_cert_file|ssl_cert" "${sf}" 2>/dev/null; then
+          FALLBACK_SNI="${sf}"
+          break
+        fi
+      done
+    fi
+    if [[ -n "${FALLBACK_SNI}" ]]; then
+      FB_CERT="$(sed -nE 's/^[[:space:]]*(ssl_server_cert_file|ssl_cert)[[:space:]]*=[[:space:]]*<?([^[:space:]]+).*/\2/p' "${FALLBACK_SNI}" | head -n 1)"
+      FB_KEY="$(sed -nE 's/^[[:space:]]*(ssl_server_key_file|ssl_key)[[:space:]]*=[[:space:]]*<?([^[:space:]]+).*/\2/p' "${FALLBACK_SNI}" | head -n 1)"
+      if [[ -n "${FB_CERT}" && -f "${FB_CERT}" && -n "${FB_KEY}" && -f "${FB_KEY}" ]]; then
+        sed -i -E "s|^([[:space:]]*ssl_server_cert_file[[:space:]]*=).*|\1 ${FB_CERT}|; s|^([[:space:]]*ssl_server_key_file[[:space:]]*=).*|\1 ${FB_KEY}|; s|^([[:space:]]*ssl_cert[[:space:]]*=).*|\1 <${FB_CERT}|; s|^([[:space:]]*ssl_key[[:space:]]*=).*|\1 <${FB_KEY}|" /etc/dovecot/conf.d/99-servermail.conf || true
+        if command -v postconf >/dev/null 2>&1 && postconf -h smtpd_tls_cert_file 2>/dev/null | grep -q "ssl-cert-snakeoil"; then
+          postconf -e "smtpd_tls_cert_file=${FB_CERT}" "smtpd_tls_key_file=${FB_KEY}" || true
+        fi
+      fi
+    fi
   fi
   if [[ -d /etc/fail2ban ]]; then
     if [[ -f "${TMPL_DIR}/fail2ban/filter-servermail.conf" ]]; then
@@ -355,15 +482,19 @@ EOF
       fi
     done
   fi
-  # Ampliar proxy_read_timeout de Nginx para instalaciones de módulos pesados (Netdata / webmails)
+  # Ampliar proxy_read_timeout de Nginx y asegurar /mail/config-v1.1.xml en vhosts existentes
   for nf in /etc/nginx/sites-available/servermail*.conf /etc/nginx/conf.d/servermail*.conf; do
     if [[ -f "${nf}" ]] && grep -q "proxy_read_timeout 120s;" "${nf}" 2>/dev/null; then
       sed -i 's/proxy_read_timeout 120s;/proxy_read_timeout 480s;/g' "${nf}" || true
+    fi
+    if [[ -f "${nf}" ]] && grep -q "/.well-known/autoconfig/mail/config-v1.1.xml" "${nf}" 2>/dev/null && ! grep -q "location = /mail/config-v1.1.xml" "${nf}" 2>/dev/null; then
+      sed -i '/location \/.well-known\/autoconfig\/mail\/config-v1\.1\.xml/i\    location = /mail/config-v1.1.xml {\n        proxy_pass http://127.0.0.1:8440;\n        proxy_set_header Host $host;\n    }\n' "${nf}" || true
     fi
   done
 fi
 
 # 4b. Script Sieve global (sieve_before) para copia automática en Enviados (SMTP/PHP)
+#     y aprendizaje automático Spam/Ham (Dovecot imapsieve -> Rspamd rspamc)
 if [[ -f "${TMPL_DIR}/dovecot/10-auto-save-sent.sieve" ]]; then
   mkdir -p /etc/dovecot/sieve/before.d
   cp "${TMPL_DIR}/dovecot/10-auto-save-sent.sieve" /etc/dovecot/sieve/before.d/10-auto-save-sent.sieve
@@ -372,6 +503,77 @@ if [[ -f "${TMPL_DIR}/dovecot/10-auto-save-sent.sieve" ]]; then
   if command -v sievec >/dev/null 2>&1; then
     sievec /etc/dovecot/sieve/before.d/10-auto-save-sent.sieve 2>/dev/null || true
     chmod 0644 /etc/dovecot/sieve/before.d/10-auto-save-sent.svbin 2>/dev/null || true
+  fi
+fi
+if [[ -f "${TMPL_DIR}/dovecot/report-spam.sieve" && -f "${TMPL_DIR}/dovecot/report-ham.sieve" ]]; then
+  mkdir -p /etc/dovecot/sieve/imapsieve /etc/dovecot/sieve/bin
+  cp "${TMPL_DIR}/dovecot/report-spam.sieve" /etc/dovecot/sieve/imapsieve/report-spam.sieve
+  cp "${TMPL_DIR}/dovecot/report-ham.sieve" /etc/dovecot/sieve/imapsieve/report-ham.sieve
+  cp "${TMPL_DIR}/dovecot/servermail-learn-spam.sh" /etc/dovecot/sieve/bin/servermail-learn-spam.sh
+  cp "${TMPL_DIR}/dovecot/servermail-learn-ham.sh" /etc/dovecot/sieve/bin/servermail-learn-ham.sh
+  chmod 0755 /etc/dovecot/sieve/imapsieve /etc/dovecot/sieve/bin /etc/dovecot/sieve/bin/servermail-learn-spam.sh /etc/dovecot/sieve/bin/servermail-learn-ham.sh
+  chmod 0644 /etc/dovecot/sieve/imapsieve/report-spam.sieve /etc/dovecot/sieve/imapsieve/report-ham.sieve
+  if command -v sievec >/dev/null 2>&1; then
+    sievec /etc/dovecot/sieve/imapsieve/report-spam.sieve 2>/dev/null || true
+    sievec /etc/dovecot/sieve/imapsieve/report-ham.sieve 2>/dev/null || true
+    chmod 0644 /etc/dovecot/sieve/imapsieve/*.svbin 2>/dev/null || true
+  fi
+  if [[ -f /etc/dovecot/conf.d/99-servermail.conf ]] && ! grep -q "report-spam.sieve" /etc/dovecot/conf.d/99-servermail.conf 2>/dev/null; then
+    DOVECOT_VER_IS="$(dovecot --version 2>/dev/null || echo 2.3)"
+    if [[ "${DOVECOT_VER_IS}" == 2.4* || "${DOVECOT_VER_IS}" == 2.5* || "${DOVECOT_VER_IS}" == 3.* ]]; then
+      cat > /etc/dovecot/servermail.d/30-imapsieve-rspamd.conf <<'EOF'
+# ServerMail — Aprendizaje automático Spam/Ham (Dovecot 2.4 imapsieve -> Rspamd)
+protocol imap {
+  mail_plugins {
+    imap_sieve = yes
+  }
+}
+sieve_plugins {
+  sieve_imapsieve = yes
+  sieve_extprograms = yes
+}
+sieve_global_extensions {
+  vnd.dovecot.pipe = yes
+}
+sieve_pipe_bin_dir = /etc/dovecot/sieve/bin
+mailbox Junk {
+  sieve_script report_spam {
+    type = before
+    cause = copy
+    driver = file
+    path = /etc/dovecot/sieve/imapsieve/report-spam.sieve
+  }
+}
+imapsieve_from Junk {
+  sieve_script report_ham {
+    type = before
+    cause = copy
+    driver = file
+    path = /etc/dovecot/sieve/imapsieve/report-ham.sieve
+  }
+}
+EOF
+    else
+      cat > /etc/dovecot/servermail.d/30-imapsieve-rspamd.conf <<'EOF'
+# ServerMail — Aprendizaje automático Spam/Ham (Dovecot 2.3 imapsieve -> Rspamd)
+protocol imap {
+  mail_plugins = $mail_plugins imap_sieve
+}
+plugin {
+  sieve_plugins = sieve_imapsieve sieve_extprograms
+  sieve_global_extensions = +vnd.dovecot.pipe
+  sieve_pipe_bin_dir = /etc/dovecot/sieve/bin
+  imapsieve_mailbox1_name = Junk
+  imapsieve_mailbox1_causes = COPY
+  imapsieve_mailbox1_before = file:/etc/dovecot/sieve/imapsieve/report-spam.sieve
+  imapsieve_mailbox2_name = *
+  imapsieve_mailbox2_from = Junk
+  imapsieve_mailbox2_causes = COPY
+  imapsieve_mailbox2_before = file:/etc/dovecot/sieve/imapsieve/report-ham.sieve
+}
+EOF
+    fi
+    chmod 0644 /etc/dovecot/servermail.d/30-imapsieve-rspamd.conf
   fi
 fi
 

@@ -12,6 +12,7 @@ const (
 	ActionDomainImportDKIM   Action = "domain.import_dkim"
 	ActionDomainApplyConfig  Action = "domain.apply_config"
 	ActionDomainIssueSSL         Action = "domain.issue_ssl"
+	ActionDomainInspectSSL       Action = "domain.inspect_ssl"
 	ActionDomainInstallCustomSSL Action = "domain.install_custom_ssl"
 	ActionDomainDeleteSSL        Action = "domain.delete_ssl"
 	ActionDomainRemoveConfig Action = "domain.remove_config"
@@ -49,14 +50,19 @@ const (
 	ActionWebmailStatus        Action = "webmail.status"
 	ActionWebmailConfigure     Action = "webmail.configure"
 	ActionWebmailUninstall     Action = "webmail.uninstall"
+	ActionSOGoReset2FA         Action = "sogo.reset_2fa"
 	ActionLDAPApply            Action = "ldap.apply"
 	ActionModulesStatus        Action = "modules.status"
 	ActionModulesApplyFail2Ban Action = "modules.apply_fail2ban"
 	ActionModulesApplyLogwatch Action = "modules.apply_logwatch"
 	ActionModulesRunLogwatch Action = "modules.run_logwatch"
 	ActionModulesApplyNetdata Action = "modules.apply_netdata"
-	ActionModulesApplyUnbound Action = "modules.apply_unbound"
-	ActionModulesUninstall   Action = "modules.uninstall"
+	ActionModulesApplyUnbound  Action = "modules.apply_unbound"
+	ActionModulesApplyClamAV   Action = "modules.apply_clamav"
+	ActionModulesUninstall     Action = "modules.uninstall"
+	ActionLastLoginsCollect    Action = "mail.last_logins"
+	ActionPostfixSyncRelays    Action = "postfix.sync_relays"
+	ActionDovecotMasterUser    Action = "dovecot.master_user"
 )
 
 // Request es el sobre JSON enviado desde servermail-server a servermail-agent vía Unix socket.
@@ -162,13 +168,19 @@ type DomainDeleteSSLPayload struct {
 	MailHostname string `json:"mail_hostname"`
 }
 
+// DomainInspectSSLPayload consulta los metadatos (SANs, emisor, expiración) del certificado activo.
+type DomainInspectSSLPayload struct {
+	MailHostname string `json:"mail_hostname"`
+}
+
 // SSLResult devuelve el estado y fecha de expiración tras emitir/comprobar un certificado.
 type SSLResult struct {
-	MailHostname string `json:"mail_hostname"`
-	Provider     string `json:"provider,omitempty"` // letsencrypt | custom
-	Issuer       string `json:"issuer,omitempty"`
-	ExpiresAt    string `json:"expires_at,omitempty"`
-	Active       bool   `json:"active"`
+	MailHostname string   `json:"mail_hostname"`
+	Provider     string   `json:"provider,omitempty"` // letsencrypt | custom
+	Issuer       string   `json:"issuer,omitempty"`
+	ExpiresAt    string   `json:"expires_at,omitempty"`
+	DNSNames     []string `json:"dns_names,omitempty"`
+	Active       bool     `json:"active"`
 }
 
 // DomainRemovePayload elimina configuraciones modulares (Nginx, Dovecot SNI, Postfix map, DKIM y SSL).
@@ -324,4 +336,60 @@ type ModulesUninstallPayload struct {
 // WebmailUninstallPayload solicita desinstalar por completo un motor de webmail permitido.
 type WebmailUninstallPayload struct {
 	Engine string `json:"engine"` // roundcube | sogo | snappymail
+}
+
+// SOGoReset2FAPayload solicita desactivar el doble factor (TOTP) de un buzón en SOGo.
+type SOGoReset2FAPayload struct {
+	Email string `json:"email"`
+}
+
+// SOGoReset2FAResult resume el resultado del reseteo 2FA en SOGo, memcached y Fail2Ban.
+type SOGoReset2FAResult struct {
+	Email              string   `json:"email"`
+	SOGoInstalled      bool     `json:"sogo_installed"`
+	SOGoReset          bool     `json:"sogo_reset"`
+	Method             string   `json:"method,omitempty"` // sogo-tool | mariadb | none
+	MemcachedRestarted bool     `json:"memcached_restarted"`
+	Fail2BanBannedIPs  []string `json:"fail2ban_banned_ips,omitempty"`
+}
+
+// LastLoginEvent representa el último acceso detectado de un buzón en Dovecot.
+type LastLoginEvent struct {
+	Email   string `json:"email"`
+	Service string `json:"service"` // imap | pop3 | managesieve
+	IP      string `json:"ip"`
+	At      string `json:"at"` // RFC3339
+}
+
+// LastLoginsResult devuelve los accesos recientes recopilados desde journalctl de Dovecot.
+type LastLoginsResult struct {
+	Events []LastLoginEvent `json:"events"`
+}
+
+// SMTPRelayRule define un relay SMTP autenticado por dominio (ej. Amazon SES, Brevo, Mailgun).
+type SMTPRelayRule struct {
+	Domain    string `json:"domain"` // dominio (ej. ejemplo.com)
+	RelayHost string `json:"relay_host"`
+	Username  string `json:"username,omitempty"`
+	Password  string `json:"password,omitempty"`
+}
+
+// PostfixSyncRelaysPayload sincroniza sender_dependent_relayhost_maps y smtp_sasl_password_maps en Postfix.
+type PostfixSyncRelaysPayload struct {
+	Rules []SMTPRelayRule `json:"rules"`
+}
+
+// DovecotMasterUserPayload activa o desactiva el usuario maestro de Dovecot (para imapsync / auditoría).
+type DovecotMasterUserPayload struct {
+	Enabled      bool   `json:"enabled"`
+	Username     string `json:"username"`
+	PasswordHash string `json:"password_hash,omitempty"` // {SSHA512}...
+	Separator    string `json:"separator,omitempty"`     // por defecto "*"
+}
+
+// DovecotMasterUserResult devuelve el estado aplicado del Master User de Dovecot.
+type DovecotMasterUserResult struct {
+	Enabled   bool   `json:"enabled"`
+	Username  string `json:"username,omitempty"`
+	Separator string `json:"separator"`
 }

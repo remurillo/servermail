@@ -143,6 +143,50 @@ func (a *serverApp) handleDomainMailboxes(w http.ResponseWriter, r *http.Request
 		return
 	}
 
+	// Subacción: POST /api/v1/domains/{domain}/mailboxes/{email}/reset-2fa
+	// Desactiva el 2FA (TOTP) del portal ServerMail y de SOGo (vía sogo-tool + fallback MariaDB + memcached).
+	if len(subParts) >= 3 && subParts[2] == "reset-2fa" {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if err := a.db.DisableTOTP(r.Context(), m.Email); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "error desactivando 2FA en ServerMail: " + err.Error()})
+			return
+		}
+		var sogoRes agentproto.SOGoReset2FAResult
+		sogoRes.Email = m.Email
+		sogoRes.Method = "none"
+		if a.agentClient != nil {
+			sogoCtx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+			_ = a.agentClient.Call(sogoCtx, agentproto.ActionSOGoReset2FA, agentproto.SOGoReset2FAPayload{Email: m.Email}, &sogoRes)
+			cancel()
+		}
+		// Fallback seguro en MariaDB (sogo_user_profile) si sogo-tool no pudo aplicarlo
+		if !sogoRes.SOGoReset {
+			if updated, err := a.db.ResetSOGoTOTP(r.Context(), m.Email); err == nil && updated {
+				sogoRes.SOGoReset = true
+				sogoRes.Method = "mariadb"
+			}
+		}
+		a.recordAudit(r.Context(), r, claims.Sub, "mailbox.reset_2fa", m.Email, map[string]any{
+			"sogo_installed":      sogoRes.SOGoInstalled,
+			"sogo_reset":          sogoRes.SOGoReset,
+			"sogo_method":         sogoRes.Method,
+			"memcached_restarted": sogoRes.MemcachedRestarted,
+		})
+		writeJSON(w, http.StatusOK, map[string]any{
+			"email":               m.Email,
+			"servermail_2fa_reset": true,
+			"sogo_installed":      sogoRes.SOGoInstalled,
+			"sogo_2fa_reset":      sogoRes.SOGoReset,
+			"sogo_method":         sogoRes.Method,
+			"memcached_restarted": sogoRes.MemcachedRestarted,
+			"fail2ban_banned_ips": sogoRes.Fail2BanBannedIPs,
+		})
+		return
+	}
+
 	switch r.Method {
 	case http.MethodGet:
 		fw, _ := a.db.GetMailboxForwarding(r.Context(), m.Email)
@@ -168,6 +212,8 @@ func (a *serverApp) handleDomainMailboxes(w http.ResponseWriter, r *http.Request
 			Throttle            *domain.ThrottleConfig `json:"throttle"`
 			InternalOnly        *bool                  `json:"internal_only"`
 			AutoSaveSent        *bool                  `json:"auto_save_sent"`
+			MustChangePassword  *bool                  `json:"must_change_password"`
+			PasswordExpiresAt   *string                `json:"password_expires_at"` // YYYY-MM-DD o "" para limpiar
 			Services            *domain.ServiceFlags   `json:"services"`
 			Active              *bool                  `json:"active"`
 			Password            *string                `json:"password"`
@@ -235,6 +281,21 @@ func (a *serverApp) handleDomainMailboxes(w http.ResponseWriter, r *http.Request
 		}
 		if body.AutoSaveSent != nil {
 			m.AutoSaveSent = *body.AutoSaveSent
+		}
+		if body.MustChangePassword != nil {
+			m.MustChangePassword = *body.MustChangePassword
+		}
+		if body.PasswordExpiresAt != nil {
+			rawDate := strings.TrimSpace(*body.PasswordExpiresAt)
+			if rawDate == "" {
+				m.PasswordExpiresAt = nil
+			} else if t, err := time.Parse("2006-01-02", rawDate); err == nil {
+				exp := time.Date(t.Year(), t.Month(), t.Day(), 23, 59, 59, 0, time.UTC)
+				m.PasswordExpiresAt = &exp
+			} else {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "password_expires_at inválido (usa YYYY-MM-DD)"})
+				return
+			}
 		}
 		if body.Services != nil {
 			m.Services = *body.Services
@@ -558,6 +619,47 @@ func (a *serverApp) startQuotaSyncLoop(ctx context.Context) {
 			return
 		case <-ticker.C:
 			a.syncAllMailboxQuotas(ctx)
+		}
+	}
+}
+
+func (a *serverApp) syncMailboxLastLogins(ctx context.Context) {
+	if a.db == nil || a.agentClient == nil {
+		return
+	}
+	callCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	var res agentproto.LastLoginsResult
+	err := a.agentClient.Call(callCtx, agentproto.ActionLastLoginsCollect, nil, &res)
+	cancel()
+	if err != nil || len(res.Events) == 0 {
+		return
+	}
+	for _, ev := range res.Events {
+		at, err := time.Parse(time.RFC3339, ev.At)
+		if err != nil {
+			at = time.Now().UTC()
+		}
+		_ = a.db.UpdateMailboxLastLoginDetails(ctx, ev.Email, at, ev.Service, ev.IP)
+	}
+}
+
+// startLastLoginSyncLoop sincroniza periódicamente el último acceso IMAP/POP3/Sieve de cada buzón.
+func (a *serverApp) startLastLoginSyncLoop(ctx context.Context) {
+	select {
+	case <-ctx.Done():
+		return
+	case <-time.After(35 * time.Second):
+	}
+	a.syncMailboxLastLogins(ctx)
+
+	ticker := time.NewTicker(10 * time.Minute)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			a.syncMailboxLastLogins(ctx)
 		}
 	}
 }

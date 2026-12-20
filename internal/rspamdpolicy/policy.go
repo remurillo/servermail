@@ -108,9 +108,50 @@ rates {
 `, perHour, perHour, perMin, perMin)
 }
 
-// RenderMultimapConf genera /etc/rspamd/local.d/multimap.conf para listas globales.
-func RenderMultimapConf(mapsDir string) string {
-	return fmt.Sprintf(`# Gestionado por ServerMail (Fase 5) — Whitelists y Blacklists globales
+var safeExtRe = regexp.MustCompile(`^[a-z0-9]{1,12}$`)
+
+// SanitizeBlockedExtensions normaliza y filtra extensiones de adjuntos seguras para Rspamd.
+func SanitizeBlockedExtensions(exts []string) []string {
+	seen := make(map[string]struct{}, len(exts))
+	var out []string
+	for _, raw := range exts {
+		for _, tok := range strings.FieldsFunc(raw, func(r rune) bool {
+			return r == ',' || r == ';' || r == ' ' || r == '\t' || r == '\n'
+		}) {
+			e := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(tok)), ".")
+			if safeExtRe.MatchString(e) {
+				if _, ok := seen[e]; !ok {
+					seen[e] = struct{}{}
+					out = append(out, e)
+				}
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// RenderExpungeCron genera /etc/cron.d/servermail-expunge para limpiar Trash/Junk antiguos con doveadm.
+// Devuelve cadena vacía si ambas retenciones están desactivadas (0).
+func RenderExpungeCron(trashDays, junkDays int) string {
+	if trashDays <= 0 && junkDays <= 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("# Gestionado por ServerMail — Auto-limpieza periódica de Papelera (Trash) y Spam (Junk)\n")
+	if trashDays > 0 {
+		fmt.Fprintf(&b, "15 3 * * * root /usr/bin/doveadm expunge -A mailbox Trash savedbefore %dd >/dev/null 2>&1\n", trashDays)
+	}
+	if junkDays > 0 {
+		fmt.Fprintf(&b, "30 3 * * * root /usr/bin/doveadm expunge -A mailbox Junk savedbefore %dd >/dev/null 2>&1\n", junkDays)
+	}
+	return b.String()
+}
+
+// RenderMultimapConf genera /etc/rspamd/local.d/multimap.conf para listas globales y bloqueo de adjuntos.
+func RenderMultimapConf(mapsDir string, blockAttachments ...bool) string {
+	blockExt := len(blockAttachments) > 0 && blockAttachments[0]
+	base := fmt.Sprintf(`# Gestionado por ServerMail (Fase 5) — Whitelists y Blacklists globales
 SERVERMAIL_WHITELIST_FROM {
   type = "from";
   map = "file://%s/whitelist_from.map";
@@ -153,6 +194,18 @@ SERVERMAIL_BLACKLIST_IP {
   message = "IP bloqueada por política del servidor";
 }
 `, mapsDir, mapsDir, mapsDir, mapsDir, mapsDir, mapsDir)
+	if blockExt {
+		base += fmt.Sprintf(`SERVERMAIL_BLOCKED_EXTENSIONS {
+  type = "filename";
+  filter = "extension";
+  map = "file://%s/blocked_extensions.map";
+  action = "reject";
+  prefilter = true;
+  message = "Adjunto con extensión peligrosa bloqueado por política del servidor";
+}
+`, mapsDir)
+	}
+	return base
 }
 
 // RenderSettingsConf genera /etc/rspamd/local.d/settings.conf con reglas por dominio y usuario.
@@ -314,13 +367,15 @@ func WriteAll(p Paths, snap PolicySnapshot) error {
 		}
 	}
 
+	blockedExts := SanitizeBlockedExtensions(snap.Global.BlockedExtensions)
 	maps := map[string][]string{
-		"whitelist_from.map":   wlFrom,
-		"whitelist_domain.map": wlDom,
-		"whitelist_ip.map":     wlIP,
-		"blacklist_from.map":   blFrom,
-		"blacklist_domain.map": blDom,
-		"blacklist_ip.map":     blIP,
+		"whitelist_from.map":     wlFrom,
+		"whitelist_domain.map":   wlDom,
+		"whitelist_ip.map":       wlIP,
+		"blacklist_from.map":     blFrom,
+		"blacklist_domain.map":   blDom,
+		"blacklist_ip.map":       blIP,
+		"blocked_extensions.map": blockedExts,
 	}
 	for name, lines := range maps {
 		content := "# Gestionado por ServerMail\n"
@@ -336,7 +391,7 @@ func WriteAll(p Paths, snap PolicySnapshot) error {
 	files := map[string]string{
 		"greylist.conf":  RenderGreylistConf(snap.Global),
 		"ratelimit.conf": RenderRatelimitConf(snap.Global),
-		"multimap.conf":  RenderMultimapConf(p.MapsDir),
+		"multimap.conf":  RenderMultimapConf(p.MapsDir, snap.Global.BlockDangerousAttachments && len(blockedExts) > 0),
 		"settings.conf":  RenderSettingsConf(snap),
 	}
 	for name, content := range files {

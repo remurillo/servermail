@@ -22,8 +22,9 @@ const (
 type ServerConfig struct {
 	DefaultEngine     string   `json:"default_engine"` // none | roundcube | sogo | snappymail
 	RoundcubeEnabled  bool     `json:"roundcube_enabled"`
-	SOGoEnabled       bool     `json:"sogo_enabled"`
-	SnappyMailEnabled bool     `json:"snappymail_enabled"`
+	SOGoEnabled        bool     `json:"sogo_enabled"`
+	SOGoIsolateDomains bool     `json:"sogo_isolate_domains,omitempty"`
+	SnappyMailEnabled  bool     `json:"snappymail_enabled"`
 	EnableFail2Ban    bool     `json:"enable_fail2ban"`
 	RestrictByIP      bool     `json:"restrict_by_ip"`        // false por defecto (abierto a todo el mundo)
 	AllowedIPs        []string `json:"allowed_ips,omitempty"` // IPs/CIDR permitidas si restrict_by_ip=true
@@ -44,14 +45,15 @@ type EngineStatus struct {
 
 // ServerStatus agrupa el estado de los 3 motores webmail soportados por ServerMail.
 type ServerStatus struct {
-	DefaultEngine   string       `json:"default_engine"`
-	EnableFail2Ban  bool         `json:"enable_fail2ban"`
-	RestrictByIP    bool         `json:"restrict_by_ip"`
-	AllowedIPs      []string     `json:"allowed_ips"`
-	PHPFPMDetected  string       `json:"php_fpm_socket,omitempty"`
-	Roundcube       EngineStatus `json:"roundcube"`
-	SOGo            EngineStatus `json:"sogo"`
-	SnappyMail      EngineStatus `json:"snappymail"`
+	DefaultEngine      string       `json:"default_engine"`
+	EnableFail2Ban     bool         `json:"enable_fail2ban"`
+	SOGoIsolateDomains bool         `json:"sogo_isolate_domains"`
+	RestrictByIP       bool         `json:"restrict_by_ip"`
+	AllowedIPs         []string     `json:"allowed_ips"`
+	PHPFPMDetected     string       `json:"php_fpm_socket,omitempty"`
+	Roundcube          EngineStatus `json:"roundcube"`
+	SOGo               EngineStatus `json:"sogo"`
+	SnappyMail         EngineStatus `json:"snappymail"`
 }
 
 // Paths agrupa todas las rutas en disco para los 3 motores (parametrizable para tests).
@@ -241,14 +243,14 @@ location ^~ /webmail/ {
 `, ipBlock, ipBlock, strings.TrimRight(roundcubeRoot, "/"), strings.TrimRight(roundcubeRoot, "/"), phpSock)
 }
 
-// RenderSOGoNginx genera el snippet Nginx para SOGo en /webmail, /SOGo y CalDAV/CardDAV.
+// RenderSOGoNginx genera el snippet Nginx para SOGo en /webmail, /SOGo, CalDAV/CardDAV y Exchange ActiveSync.
 func RenderSOGoNginx(resourcesDir string, restrictByIP bool, allowedIPs []string) string {
 	ipBlock := renderIPAccessBlock(restrictByIP, allowedIPs, "    ")
 	resAccess := "    allow all;\n"
 	if restrictByIP && len(allowedIPs) > 0 {
 		resAccess = ipBlock
 	}
-	return fmt.Sprintf(`# Gestionado por ServerMail — Webmail + CalDAV/CardDAV SOGo (/webmail -> /SOGo/)
+	return fmt.Sprintf(`# Gestionado por ServerMail — Webmail + CalDAV/CardDAV + Exchange ActiveSync SOGo (/webmail -> /SOGo/)
 client_max_body_size 50M;
 
 location = /webmail {
@@ -280,6 +282,26 @@ location ^~ /SOGo {
     proxy_busy_buffers_size 64k;
 }
 
+location ^~ /Microsoft-Server-ActiveSync {
+%s    proxy_pass http://127.0.0.1:20000/SOGo/Microsoft-Server-ActiveSync;
+    proxy_redirect http://127.0.0.1:20000/Microsoft-Server-ActiveSync /;
+    proxy_redirect http://127.0.0.1:20000/ /;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header Host $host;
+    proxy_set_header x-webobjects-remote-host $remote_addr;
+    proxy_set_header x-webobjects-server-protocol $scheme;
+    proxy_set_header x-webobjects-server-name $server_name;
+    proxy_set_header x-webobjects-server-url $scheme://$host;
+    proxy_set_header x-webobjects-server-port $server_port;
+    proxy_connect_timeout 75;
+    proxy_send_timeout 3600;
+    proxy_read_timeout 3600;
+    proxy_buffer_size 64k;
+    proxy_buffers 8 64k;
+    proxy_busy_buffers_size 64k;
+}
+
 location ^~ /SOGo.woa/WebServerResources/ {
     alias %s/;
 %s    expires max;
@@ -296,7 +318,10 @@ location ^~ /.well-known/caldav {
 location ^~ /.well-known/carddav {
 %s    return 301 /SOGo/dav/;
 }
-`, ipBlock, ipBlock, ipBlock, ipBlock, strings.TrimRight(resourcesDir, "/"), resAccess, strings.TrimRight(resourcesDir, "/"), resAccess, ipBlock, ipBlock)
+location = /principals {
+%s    return 301 /SOGo/dav/;
+}
+`, ipBlock, ipBlock, ipBlock, ipBlock, ipBlock, strings.TrimRight(resourcesDir, "/"), resAccess, strings.TrimRight(resourcesDir, "/"), resAccess, ipBlock, ipBlock, ipBlock)
 }
 
 // RenderSnappyMailNginx genera el snippet Nginx para SnappyMail en /webmail.
@@ -371,13 +396,43 @@ $config['enable_installer'] = false;
 `
 }
 
+// SOGoDefaultWorkers es el número de workers SOGo recomendado para Webmail + CalDAV/CardDAV + ActiveSync.
+const SOGoDefaultWorkers = 15
+
+// RenderSOGoEnvFile genera /etc/default/sogo (Debian/Ubuntu) o /etc/sysconfig/sogo (RHEL/Fedora)
+// para evitar que la unidad systemd sobreescriba WOWorkersCount con el valor por defecto PREFORK=3.
+func RenderSOGoEnvFile(workers int) string {
+	if workers < 3 {
+		workers = SOGoDefaultWorkers
+	}
+	return fmt.Sprintf("# Gestionado por ServerMail — Workers SOGo para Webmail + Exchange ActiveSync\nPREFORK=%d\n", workers)
+}
+
+// RenderSOGoCron genera /etc/cron.d/servermail-sogo para expirar sesiones y enviar alarmas de calendario.
+func RenderSOGoCron() string {
+	return `# Gestionado por ServerMail — Mantenimiento SOGo (expiración de sesiones y alarmas por email)
+* * * * * sogo /usr/sbin/sogo-tool expire-sessions 60 >/dev/null 2>&1
+* * * * * sogo /usr/sbin/sogo-ealarms-notify >/dev/null 2>&1
+`
+}
+
 // RenderSOGoConfig genera /etc/sogo/sogo.conf conectado a MariaDB sogo_view ({SSHA512}) y Dovecot/Postfix locales.
 func RenderSOGoConfig(dbUser, dbPass, dbName string) string {
+	return RenderSOGoConfigWithOptions(dbUser, dbPass, dbName, false)
+}
+
+// RenderSOGoConfigWithOptions genera /etc/sogo/sogo.conf con opción de aislar el directorio global
+// entre dominios (isAddressBook = NO) sin alterar los UIDs (c_uid = email) de perfiles existentes.
+func RenderSOGoConfigWithOptions(dbUser, dbPass, dbName string, isolateDomains bool) string {
 	if dbName == "" {
 		dbName = "servermail"
 	}
 	if dbUser == "" {
 		dbUser = "servermail"
+	}
+	addrBook := "YES"
+	if isolateDomains {
+		addrBook = "NO"
 	}
 	baseDSN := fmt.Sprintf("mysql://%s:%s@127.0.0.1:3306/%s", dbUser, dbPass, dbName)
 	return fmt.Sprintf(`/* Gestionado por ServerMail — Configuración SOGo integrada con MariaDB + Dovecot + Postfix */
@@ -387,15 +442,25 @@ func RenderSOGoConfig(dbUser, dbPass, dbName string) string {
   OCSSessionsFolderURL = "%s/sogo_sessions_folder";
   OCSEMailAlarmsFolderURL = "%s/sogo_alarms_folder";
   OCSAdminURL = "%s/sogo_admin";
+  OCSCacheFolderURL = "%s/sogo_cache_folder";
 
   SOGoLanguage = SpanishSpain;
   SOGoTimeZone = Europe/Madrid;
   SOGoPageTitle = "ServerMail Webmail (SOGo)";
   SOGoMemcachedHost = "127.0.0.1";
-  WOWorkersCount = 3;
+  WOWorkersCount = %d;
   WOPort = 127.0.0.1:20000;
+  WOWatchDogRequestTimeout = 60;
   SOGoTrustProxyAuthentication = NO;
+  SOGoPasswordChangeEnabled = NO;
   SOGoEnableEMailAlarms = YES;
+
+  /* Exchange ActiveSync (EAS) — Samsung Mail, Android, iOS, Outlook */
+  SOGoMaximumPingInterval = 3540;
+  SOGoMaximumSyncInterval = 3540;
+  SOGoInternalSyncInterval = 30;
+  SOGoMaximumSyncWindowSize = 100;
+  SOGoMaximumSyncResponseSize = 2048;
 
   SOGoIMAPServer = "imaps://127.0.0.1:993/?tlsVerifyMode=allowInsecureLocalhost";
   SOGoIMAPAclStyle = rfc4314;
@@ -406,9 +471,12 @@ func RenderSOGoConfig(dbUser, dbPass, dbName string) string {
   SOGoForwardEnabled = YES;
 
   SOGoMailingMechanism = smtp;
-  SOGoSMTPServer = "smtp://127.0.0.1:587/?tls=YES&tlsVerifyMode=allowInsecureLocalhost";
-  SOGoSMTPAuthenticationType = PLAIN;
+  /* Loopback 127.0.0.1:25 (permit_mynetworks + firma DKIM local Rspamd) para que funcionen
+     tanto el envío desde webmail como los recordatorios por correo (sogo-ealarms-notify sin SASL). */
+  SOGoSMTPServer = "127.0.0.1";
+  WOSMTPTrustsUntrustedServer = YES;
   SOGoForceExternalLoginWithEmail = YES;
+  SOGoMailAuxiliaryUserAccountsEnabled = YES;
   SOGoMailSpoolPath = "/var/spool/sogo";
   SOGoSentFolderName = Sent;
   SOGoTrashFolderName = Trash;
@@ -421,7 +489,7 @@ func RenderSOGoConfig(dbUser, dbPass, dbName string) string {
       id = servermail_users;
       viewURL = "%s/sogo_view";
       canAuthenticate = YES;
-      isAddressBook = YES;
+      isAddressBook = %s;
       displayName = "Directorio ServerMail";
       userPasswordAlgorithm = ssha512;
       prependPasswordScheme = YES;
@@ -429,7 +497,7 @@ func RenderSOGoConfig(dbUser, dbPass, dbName string) string {
     }
   );
 }
-`, baseDSN, baseDSN, baseDSN, baseDSN, baseDSN, baseDSN)
+`, baseDSN, baseDSN, baseDSN, baseDSN, baseDSN, baseDSN, SOGoDefaultWorkers, baseDSN, addrBook)
 }
 
 // WriteAllNginxSnippets escribe los 4 snippets Nginx (none, roundcube, sogo, snappymail) con control IP opcional.

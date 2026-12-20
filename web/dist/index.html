@@ -1373,7 +1373,7 @@
                     <option value="inherit">Heredar del servidor</option>
                     <option value="none">Desactivado</option>
                     <option value="roundcube">Roundcube (/webmail)</option>
-                    <option value="sogo">SOGo (/webmail · /SOGo + CalDAV)</option>
+                    <option value="sogo">SOGo (/webmail · /SOGo + CalDAV + ActiveSync)</option>
                     <option value="snappymail">SnappyMail (/webmail)</option>
                   </select>
                 </div>
@@ -1523,7 +1523,14 @@
                 <div class="field" style="width:155px"><label>Máx. destinatarios <span class="help-tip" tabindex="0" data-tip="Configura smtpd_recipient_limit en Postfix: número máximo de direcciones (Para + CC + CCO) permitidas dentro de un único correo. Si envías un correo con más destinatarios a la vez, Postfix lo rechaza; si envías correos de uno en uno en bucle, lo que cuenta es «Máx. msgs/hora» y su ráfaga por minuto.">?</span></label><input id="ga-th-rcpt" type="number" value="50" /></div>
                 <div class="field" style="width:145px"><label>Tamaño máx. MB <span class="help-tip" tabindex="0" data-tip="Configura message_size_limit en Postfix: tamaño máximo total de cada mensaje (texto + adjuntos). Ten en cuenta que la codificación Base64 aumenta el peso de los adjuntos ~33 %, así que 50 MB permiten adjuntar unos ~35 MB reales.">?</span></label><input id="ga-th-mb" type="number" value="50" /></div>
                 <div class="field" style="width:165px"><label>Retención logs (días) <span class="help-tip" tabindex="0" data-tip="Número de días que ServerMail conserva el historial de correos (Tráfico / Logs) en la base de datos. Pasado ese plazo, los registros antiguos se purgan automáticamente para liberar espacio en disco.">?</span></label><input id="ga-log-days" type="number" value="30" /></div>
+                <div class="field" style="width:165px"><label>Auto-limpiar Trash (días) <span class="help-tip" tabindex="0" data-tip="Vacía automáticamente cada madrugada (doveadm expunge) los correos en la Papelera (Trash) más antiguos que estos días. Usa 0 para desactivar.">?</span></label><input id="ga-trash-days" type="number" min="0" max="3650" value="0" /></div>
+                <div class="field" style="width:165px"><label>Auto-limpiar Junk (días) <span class="help-tip" tabindex="0" data-tip="Vacía automáticamente cada madrugada (doveadm expunge) los correos en Spam (Junk) más antiguos que estos días. Usa 0 para desactivar.">?</span></label><input id="ga-junk-days" type="number" min="0" max="3650" value="0" /></div>
               </div>
+              <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:end;padding:10px 12px;border-radius:9px;background:var(--bg-panel);border:1px solid var(--border)">
+                <label style="display:flex;align-items:center;gap:6px;font-size:12.5px"><input id="ga-block-ext-en" type="checkbox" style="width:auto" /> <strong>Bloquear adjuntos peligrosos (Rspamd)</strong></label>
+                <div class="field" style="flex:1;min-width:260px"><label>Extensiones bloqueadas (separadas por coma)</label><input id="ga-block-exts" class="mono" placeholder="exe, bat, cmd, com, scr, pif, vbs, js, ps1, msi, hta, iso" /></div>
+              </div>
+              <div style="font-size:11.5px;color:var(--muted)">ℹ <strong>Aprendizaje automático Spam/Ham activo de serie:</strong> cuando un usuario mueve un correo a <code class="mono">Junk</code> (o saca un falso positivo desde <code class="mono">Junk</code>), Dovecot <code class="mono">imapsieve</code> entrena automáticamente el filtro Bayesiano de Rspamd.</div>
               <div id="ga-throttle-note" class="ga-throttle-note"></div>
             </form>
 
@@ -2053,6 +2060,39 @@
                     <button type="button" id="btn-set-goto-shield" class="btn secondary sm">Abrir Escudo (IPs y puertos) →</button>
                   </div>
                 </div>
+
+                <!-- Dovecot Master User (imapsync / auditoría) -->
+                <form id="master-user-form" class="card" style="background:var(--bg-elevated);display:flex;flex-direction:column;gap:10px">
+                  <div class="label" style="margin-bottom:0">
+                    <span>Dovecot Master User (migraciones <code class="mono">imapsync</code> y auditoría)</span>
+                    <span id="mu-badge" class="badge">OFF</span>
+                  </div>
+                  <div style="font-size:11.5px;color:var(--muted);line-height:1.5">Permite autenticar contra cualquier buzón IMAP usando <code class="mono">usuario@dominio.com*master</code> y la contraseña maestra (útil para migraciones <code class="mono">imapsync</code> sin conocer contraseñas de usuarios). Manténlo desactivado cuando no lo necesites.</div>
+                  <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:end">
+                    <label style="display:flex;align-items:center;gap:6px;font-size:12.5px;padding-bottom:8px"><input id="mu-en" type="checkbox" style="width:auto" /> <strong>Activar Master User</strong></label>
+                    <div class="field" style="flex:1;min-width:150px"><label>Usuario maestro</label><input id="mu-user" placeholder="imapsync-master" /></div>
+                    <div class="field" style="flex:1;min-width:180px"><label>Contraseña maestra (mín. 10 chars; vacío = conservar)</label><input id="mu-pass" type="password" placeholder="••••••••••" /></div>
+                    <div class="field" style="width:90px"><label>Separador</label><select id="mu-sep"><option value="*">*</option><option value="#">#</option><option value="!">!</option></select></div>
+                    <button type="submit" id="btn-mu-save" class="btn sm">Guardar</button>
+                  </div>
+                </form>
+
+                <!-- Relays SMTP autenticados por dominio (SES / Brevo / Mailgun) -->
+                <div class="card" style="background:var(--bg-elevated);display:flex;flex-direction:column;gap:10px">
+                  <div class="label" style="margin-bottom:0">
+                    <span>Relays SMTP Autenticados por Dominio (Amazon SES · Brevo · Mailgun · SMTP externo)</span>
+                    <span id="relays-count-badge" class="badge">0 relays</span>
+                  </div>
+                  <div style="font-size:11.5px;color:var(--muted);line-height:1.5">Enruta el correo saliente de dominios concretos a través de un servidor SMTP externo con autenticación SASL (<code class="mono">sender_dependent_relayhost_maps</code> + <code class="mono">smtp_sasl_password_maps</code>).</div>
+                  <form id="smtp-relay-form" style="display:flex;gap:8px;flex-wrap:wrap;align-items:end">
+                    <div class="field" style="flex:1;min-width:150px"><label>Dominio</label><input id="sr-domain" placeholder="empresa.es" required /></div>
+                    <div class="field" style="flex:1.4;min-width:200px"><label>Servidor Relay ([host]:puerto)</label><input id="sr-host" class="mono" placeholder="[email-smtp.eu-west-1.amazonaws.com]:587" required /></div>
+                    <div class="field" style="flex:1;min-width:140px"><label>Usuario SMTP</label><input id="sr-user" placeholder="usuario / API key" /></div>
+                    <div class="field" style="flex:1;min-width:140px"><label>Contraseña SMTP</label><input id="sr-pass" type="password" placeholder="••••••••" /></div>
+                    <button type="submit" id="btn-sr-add" class="btn sm">Guardar relay</button>
+                  </form>
+                  <div id="smtp-relays-list" style="display:flex;flex-direction:column;gap:6px;font-size:12px"></div>
+                </div>
               </div>
 
               <!-- CATEGORÍA 4: WEBMAIL -->
@@ -2077,7 +2117,7 @@
                     <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 12px;border-radius:10px;background:var(--bg-panel);border:1px solid var(--border);font-size:12.5px">
                       <div>
                         <strong>SOGo</strong>
-                        <div style="color:var(--muted);font-size:11px;margin-top:2px">Webmail + Calendario CalDAV + Contactos CardDAV · MariaDB</div>
+                        <div style="color:var(--muted);font-size:11px;margin-top:2px">Webmail + Calendario CalDAV + Contactos CardDAV + Exchange ActiveSync · MariaDB</div>
                       </div>
                       <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
                         <span id="wm-b-sogo" class="badge">—</span>
@@ -2106,6 +2146,7 @@
                       </select>
                     </div>
                     <label style="display:flex;align-items:center;gap:6px;font-size:12px;padding-bottom:8px"><input id="wm-f2b" type="checkbox" checked style="width:auto" /> Protección Fail2Ban</label>
+                    <label style="display:flex;align-items:center;gap:6px;font-size:12px;padding-bottom:8px" title="Desactiva el directorio compartido entre distintos dominios en SOGo sin alterar calendarios ni contactos existentes"><input id="wm-sogo-isolate" type="checkbox" style="width:auto" /> Aislar directorio SOGo entre dominios</label>
                   </div>
                   <div style="padding:10px 12px;border-radius:9px;background:var(--bg-panel);border:1px solid var(--border);display:flex;flex-direction:column;gap:8px">
                     <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
@@ -2533,6 +2574,39 @@
                     </div>
                   </form>
                 </div>
+
+                <!-- MÓDULO 5: CLAMAV (ANTIVIRUS DE ADJUNTOS CON RSPAMD) -->
+                <div id="mod-clamav-card" class="card" style="background:var(--bg-elevated);display:flex;flex-direction:column;gap:12px">
+                  <form id="mod-clamav-form" style="display:flex;flex-direction:column;gap:12px">
+                    <div class="label" style="margin-bottom:0">
+                      <span>ClamAV — Antivirus de Adjuntos (integrado con Rspamd)</span>
+                      <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+                        <span id="mod-clam-badge" class="badge">No instalado</span>
+                        <button type="button" id="btn-clam-uninst" class="btn danger sm hidden">Desinstalar</button>
+                        <button type="submit" id="btn-clam-apply" class="btn sm">Guardar y aplicar</button>
+                      </div>
+                    </div>
+                    <div style="font-size:11.5px;color:var(--muted);line-height:1.5">
+                      Escanea en tiempo real los adjuntos entrantes y salientes mediante <strong>ClamAV (<code class="mono">clamd</code> + <code class="mono">freshclam</code>)</strong> conectado al módulo <code class="mono">antivirus</code> de Rspamd.
+                      <strong style="color:var(--amber)">Recomendado solo en VPS con ≥ 2–4 GB de RAM</strong> (la base de firmas consume ~900 MB–1,2 GB RAM).
+                    </div>
+                    <div style="display:flex;gap:16px;flex-wrap:wrap;align-items:end;font-size:12.5px">
+                      <label style="display:inline-flex;align-items:center;gap:6px;padding-bottom:8px"><input id="clam-en" type="checkbox" style="width:auto" /> <strong>Activar Antivirus ClamAV</strong></label>
+                      <label style="display:inline-flex;align-items:center;gap:6px;padding-bottom:8px"><input id="clam-rspamd" type="checkbox" checked style="width:auto" /> Integrar con Rspamd</label>
+                      <div class="field" style="width:170px">
+                        <label>Acción ante virus</label>
+                        <select id="clam-action">
+                          <option value="reject">Rechazar en SMTP (recomendado)</option>
+                          <option value="add_header">Marcar cabecera (add_header)</option>
+                        </select>
+                      </div>
+                      <div class="field" style="width:140px">
+                        <label>Tamaño máx. (MB)</label>
+                        <input id="clam-maxmb" type="number" min="1" max="100" value="25" />
+                      </div>
+                    </div>
+                  </form>
+                </div>
               </div>
 
               <!-- CATEGORÍA 7A: DIRECTORIOS LDAP EXTERNOS (MULTI-SERVIDOR) -->
@@ -2795,7 +2869,7 @@
       </section>
 
       <footer class="card footer">
-        <span>ServerMail v2.1.2 — Gestión de servidores de correo · Dominios, cuentas, buzones, alias y seguridad desde un único panel.</span>
+        <span>ServerMail v2.2.0 — Gestión de servidores de correo · Dominios, cuentas, buzones, alias y seguridad desde un único panel.</span>
         <span id="agent-footer">Agente: —</span>
       </footer>
     </main>
@@ -2949,6 +3023,13 @@
         <div style="font-size:11.5px;color:var(--muted);line-height:1.45">Guarda automáticamente en la carpeta <strong>Enviados (Sent)</strong>, ya marcados como leídos, los correos enviados desde esta dirección por sistemas externos (PHP, web, ERP, CRM, scripts SMTP), sin disparar vacaciones ni reenvíos.</div>
         <div id="mp-auto-sent-warn" class="hidden" style="font-size:11.5px;line-height:1.45;padding:8px 10px;border-radius:8px;border:1px solid rgba(245,158,11,.45);background:rgba(245,158,11,.12);color:var(--amber)">
           <strong>⚠ Aviso de duplicados:</strong> Si este buzón también se utiliza para enviar correos desde un cliente de correo (Thunderbird, Outlook, Apple Mail, Roundcube, etc.), los mensajes enviados desde ese cliente aparecerán <strong>duplicados en Enviados</strong> salvo que desactives la opción «Guardar copia en Enviados» en el propio cliente.
+        </div>
+      </div>
+      <div class="card" style="background:var(--bg-elevated);display:flex;flex-direction:column;gap:8px">
+        <div style="font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase">Política de contraseña del buzón</div>
+        <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:end">
+          <label style="display:flex;align-items:center;gap:6px;font-size:12.5px;padding-bottom:6px"><input id="mp-must-change" type="checkbox" style="width:auto" /> Forzar cambio de contraseña al entrar en el portal</label>
+          <div class="field" style="width:185px"><label>Caducidad contraseña (opcional)</label><input id="mp-pwd-exp" type="date" /></div>
         </div>
       </div>
       <div class="card" style="background:var(--bg-elevated);display:flex;flex-direction:column;gap:8px">
@@ -3923,14 +4004,36 @@
         const wmAnchor = effWM !== 'none'
           ? ` · <a href="https://${host}${wmPath}" target="_blank" rel="noopener" style="color:var(--green);font-weight:700;text-decoration:underline;font-size:12px">Webmail (${escapeHtml(effWM)}): https://${host}${wmPath}</a>`
           : '';
+        const sans = Array.isArray(selectedDomain._ssl_dns_names)
+          ? selectedDomain._ssl_dns_names.map(s => String(s).toLowerCase())
+          : [];
+        const expectedAuto = [
+          'autoconfig.' + String(selectedDomain.domain || '').toLowerCase(),
+          'autodiscover.' + String(selectedDomain.domain || '').toLowerCase(),
+        ];
+        const missingAuto = sans.length > 0 ? expectedAuto.filter(h => !sans.includes(h)) : [];
+        let sanBadge = '';
+        if (sans.length > 0) {
+          if (missingAuto.length === 0) {
+            sanBadge = ` <span class="badge ok" style="font-size:10.5px" title="${escapeHtml(sans.join(', '))}">autoconfig + autodiscover ✓</span>`;
+          } else {
+            sanBadge = ` <span class="badge warn" style="font-size:10.5px" title="SANs actuales: ${escapeHtml(sans.join(', '))}">Falta SSL en ${escapeHtml(missingAuto.join(', '))} (ActiveSync / móvil)</span>`;
+          }
+        }
         info.innerHTML =
           `<span class="badge ${badgeCls}"><span class="dot"></span> ${badgeLbl}</span>` +
           issuerTag +
+          sanBadge +
           `<span>${expText} · <span class="mono" style="color:var(--muted)">Postfix · Dovecot · Nginx</span></span>` +
           `<a href="https://${host}/servermail/" style="color:var(--cyan);text-decoration:underline;font-size:12px">Panel: https://${host}/servermail/</a>` +
           wmAnchor;
-        btn.className = 'btn secondary';
-        btn.textContent = isCustom ? 'Cambiar a Let’s Encrypt' : 'Renovar / Reaplicar SSL';
+        if (!isCustom && missingAuto.length > 0) {
+          btn.className = 'btn success';
+          btn.textContent = 'Ampliar SSL (autoconfig/autodiscover)';
+        } else {
+          btn.className = 'btn secondary';
+          btn.textContent = isCustom ? 'Cambiar a Let’s Encrypt' : 'Renovar / Reaplicar SSL';
+        }
         if (btnCustom) btnCustom.textContent = isCustom ? 'Actualizar SSL propio' : 'Subir SSL propio';
         if (btnDelSSL) btnDelSSL.classList.remove('hidden');
       } else if (selectedDomain.ssl_status === 'error') {
@@ -3974,6 +4077,7 @@
     async function openDomainDetail(domainName, keepBanner = false) {
       const data = await api('/api/v1/domains/' + encodeURIComponent(domainName));
       selectedDomain = data.domain;
+      selectedDomain._ssl_dns_names = Array.isArray(data.ssl_dns_names) ? data.ssl_dns_names : [];
       selectedDomain._effective_webmail = data.effective_webmail || 'none';
       selectedDomain._server_webmail = data.server_webmail || {};
       selectedDomain._dns_providers = Array.isArray(data.dns_providers) ? data.dns_providers : [];
@@ -4060,8 +4164,13 @@
         const pct = m.quota_mb > 0 ? Math.min(100, Math.round((m.used_bytes / (m.quota_mb * 1048576)) * 100)) : 0;
         const barColor = pct >= 95 ? 'var(--red)' : (pct >= 80 ? 'var(--amber)' : 'var(--cyan)');
         const alertTag = pct >= 95 ? ' <span class="badge err">95%+</span>' : (pct >= 80 ? ' <span class="badge warn">80%+</span>' : '');
+        const lastLoginStr = m.last_login_at
+          ? `<div style="font-size:10.5px;color:var(--muted);margin-top:2px">Últ. acceso: ${escapeHtml(new Date(m.last_login_at).toLocaleString())}${m.last_login_service ? ' (' + escapeHtml(m.last_login_service) + ')' : ''}${m.last_login_ip ? ' · <span class="mono">' + escapeHtml(m.last_login_ip) + '</span>' : ''}</div>`
+          : '<div style="font-size:10.5px;color:var(--muted);margin-top:2px">Sin accesos registrados</div>';
+        const pwdTags = (m.must_change_password ? ' <span class="badge warn" title="Forzado a cambiar contraseña al entrar">cambio clave</span>' : '') +
+          (m.password_expires_at ? ` <span class="badge" title="Caducidad de contraseña">exp. ${escapeHtml(new Date(m.password_expires_at).toLocaleDateString())}</span>` : '');
         return `<tr>
-          <td><strong class="mono">${escapeHtml(m.email)}</strong>${m.internal_only ? ' <span class="badge warn">interno</span>' : ''}${m.auto_save_sent ? ' <span class="badge ok" title="Copia automática en Enviados (SMTP/PHP)">auto-enviados</span>' : ''}</td>
+          <td><strong class="mono">${escapeHtml(m.email)}</strong>${m.internal_only ? ' <span class="badge warn">interno</span>' : ''}${m.auto_save_sent ? ' <span class="badge ok" title="Copia automática en Enviados (SMTP/PHP)">auto-enviados</span>' : ''}${pwdTags}${lastLoginStr}</td>
           <td>${escapeHtml(m.display_name || '—')}</td>
           <td>${usedMB} MB / ${m.quota_mb} MB (${pct}%)${alertTag} <div class="bar"><i style="width:${pct}%;background:${barColor}"></i></div></td>
           <td><span class="badge ${m.active ? 'ok' : 'warn'}">${m.active ? 'activo' : 'suspendido'}</span></td>
@@ -4069,6 +4178,7 @@
             <button class="btn sm mb-pro" data-email="${escapeHtml(m.email)}">Perfil Pro</button>
             <button class="btn secondary sm mb-qsync" data-email="${escapeHtml(m.email)}">Sync cuota</button>
             <button class="btn secondary sm mb-pw" data-email="${escapeHtml(m.email)}">Clave</button>
+            <button class="btn secondary sm mb-reset-2fa" data-email="${escapeHtml(m.email)}" title="Desactivar doble factor (2FA / TOTP) en ServerMail y SOGo">Reset 2FA</button>
             <button class="btn danger sm mb-del" data-email="${escapeHtml(m.email)}">Borrar</button>
           </td>
         </tr>`;
@@ -4103,6 +4213,43 @@
             });
             await smAlert({ title: 'Contraseña actualizada', message: 'La contraseña de ' + btn.dataset.email + ' se ha guardado correctamente.', tone: 'ok' });
           } catch (e) { await smAlert({ title: 'Error', message: e.message, tone: 'err' }); }
+        });
+      });
+      tbody.querySelectorAll('.mb-reset-2fa').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const email = btn.dataset.email;
+          const ok = await smConfirm({
+            title: 'Resetear doble factor (2FA / TOTP)',
+            message: '¿Desactivar la autenticación en dos pasos (2FA) de ' + email + '?',
+            details: 'Desactivará el TOTP tanto en el portal ServerMail como en SOGo (si está instalado) y limpiará la caché de memcached para que el usuario pueda entrar de inmediato con su contraseña.',
+            tone: 'warn',
+            confirmLabel: 'Resetear 2FA',
+          });
+          if (!ok) return;
+          btn.disabled = true;
+          try {
+            const res = await api('/api/v1/domains/' + encodeURIComponent(selectedDomain.domain) + '/mailboxes/' + encodeURIComponent(email) + '/reset-2fa', {
+              method: 'POST',
+            });
+            const notes = ['2FA del portal ServerMail desactivado.'];
+            if (res.sogo_2fa_reset) {
+              notes.push('2FA de SOGo desactivado (' + (res.sogo_method || 'sogo-tool') + ')' + (res.memcached_restarted ? ' y caché memcached reiniciada.' : '.'));
+            } else if (res.sogo_installed) {
+              notes.push('SOGo no tenía perfil 2FA previo para este buzón' + (res.memcached_restarted ? ' (caché memcached reiniciada).' : '.'));
+            }
+            if (Array.isArray(res.fail2ban_banned_ips) && res.fail2ban_banned_ips.length) {
+              notes.push('Aviso Fail2Ban (jail servermail-sogo): hay IPs bloqueadas actualmente (' + res.fail2ban_banned_ips.join(', ') + '). Revisa la pestaña Escudo / Fail2Ban si el usuario sigue sin poder entrar.');
+            }
+            await smAlert({
+              title: '2FA reseteado correctamente',
+              message: email + ': ' + notes.join(' '),
+              tone: 'ok',
+            });
+          } catch (e) {
+            await smAlert({ title: 'Error reseteando 2FA', message: e.message, tone: 'err' });
+          } finally {
+            btn.disabled = false;
+          }
         });
       });
       tbody.querySelectorAll('.mb-del').forEach(btn => {
@@ -5277,8 +5424,11 @@
         const res = await api('/api/v1/domains/' + encodeURIComponent(selectedDomain.domain) + '/issue-ssl', { method: 'POST' });
         clearInterval(timer);
         const exp = res.ssl && res.ssl.expires_at ? new Date(res.ssl.expires_at).toLocaleDateString() : 'OK';
+        const covered = res.ssl && Array.isArray(res.ssl.dns_names) && res.ssl.dns_names.length
+          ? res.ssl.dns_names.join(', ')
+          : mailHost;
         setDomainBanner('ok',
-          `✓ <strong>SSL emitido y SNI activado correctamente</strong> para <code class="mono">${escapeHtml(mailHost)}</code> (expira: ${escapeHtml(exp)}). ` +
+          `✓ <strong>SSL emitido y SNI activado correctamente</strong> para <code class="mono">${escapeHtml(covered)}</code> (expira: ${escapeHtml(exp)}). ` +
           `Postfix, Dovecot y Nginx recargados · Acceso seguro: <a href="https://${escapeHtml(mailHost)}/servermail/" style="color:inherit;text-decoration:underline">https://${escapeHtml(mailHost)}/servermail/</a>`);
         await loadDashboard();
         await openDomainDetail(selectedDomain.domain, true);
@@ -5865,6 +6015,8 @@
       const autoSentEl = document.getElementById('mp-auto-sent');
       autoSentEl.checked = Boolean(m.auto_save_sent);
       document.getElementById('mp-auto-sent-warn').classList.toggle('hidden', !autoSentEl.checked);
+      document.getElementById('mp-must-change').checked = Boolean(m.must_change_password);
+      document.getElementById('mp-pwd-exp').value = m.password_expires_at ? String(m.password_expires_at).slice(0, 10) : '';
       document.getElementById('mp-fw-dests').value = (fw.destinations || []).join(', ');
       document.getElementById('mp-fw-keep').checked = fw.keep_local_copy !== false;
       document.getElementById('mp-vac-en').checked = Boolean(vac.enabled);
@@ -5911,6 +6063,8 @@
             active: document.getElementById('mp-active').checked,
             internal_only: document.getElementById('mp-internal').checked,
             auto_save_sent: document.getElementById('mp-auto-sent').checked,
+            must_change_password: document.getElementById('mp-must-change').checked,
+            password_expires_at: document.getElementById('mp-pwd-exp').value || '',
             forwarding: { destinations: dests, keep_local_copy: document.getElementById('mp-fw-keep').checked },
             vacation: {
               enabled: document.getElementById('mp-vac-en').checked,
@@ -6121,6 +6275,10 @@
       document.getElementById('ga-th-rcpt').value = th.max_recipients || 50;
       document.getElementById('ga-th-mb').value = th.max_message_size_mb || 50;
       document.getElementById('ga-log-days').value = p.mail_log_retention_days || 30;
+      document.getElementById('ga-trash-days').value = p.trash_retention_days || 0;
+      document.getElementById('ga-junk-days').value = p.junk_retention_days || 0;
+      document.getElementById('ga-block-ext-en').checked = Boolean(p.block_dangerous_attachments);
+      document.getElementById('ga-block-exts').value = (p.blocked_extensions || ['exe','bat','cmd','com','scr','pif','vbs','vbe','js','jse','wsf','wsh','ps1','msi','hta','iso']).join(', ');
       updateThrottleNote();
       await loadGlobalACL();
     }
@@ -6202,6 +6360,10 @@
             spam_quarantine_score: Number(document.getElementById('ga-score-quar').value || 10.0),
             spam_reject_score: Number(document.getElementById('ga-score-rej').value || 15.0),
             mail_log_retention_days: Number(document.getElementById('ga-log-days').value || 30),
+            trash_retention_days: Number(document.getElementById('ga-trash-days').value || 0),
+            junk_retention_days: Number(document.getElementById('ga-junk-days').value || 0),
+            block_dangerous_attachments: document.getElementById('ga-block-ext-en').checked,
+            blocked_extensions: document.getElementById('ga-block-exts').value.split(/[\s,;]+/).map(s => s.trim().replace(/^\./, '')).filter(Boolean),
             throttle: {
               enabled: document.getElementById('ga-th-en').checked,
               max_msgs_per_hour: Number(document.getElementById('ga-th-hr').value || 200),
@@ -6999,6 +7161,7 @@
         default_engine: document.getElementById('wm-default').value,
         roundcube_enabled: Boolean(wmServerState.roundcube?.enabled),
         sogo_enabled: Boolean(wmServerState.sogo?.enabled),
+        sogo_isolate_domains: Boolean(document.getElementById('wm-sogo-isolate')?.checked),
         snappymail_enabled: Boolean(wmServerState.snappymail?.enabled),
         enable_fail2ban: document.getElementById('wm-f2b').checked,
         restrict_by_ip: document.getElementById('wm-restrict-ip').checked,
@@ -7044,6 +7207,8 @@
         wmServerState = { roundcube: rc, sogo: sg, snappymail: sn, default_engine: wm.default_engine || 'none' };
         document.getElementById('wm-default').value = wm.default_engine || 'none';
         document.getElementById('wm-f2b').checked = wm.enable_fail2ban !== false;
+        const isoEl = document.getElementById('wm-sogo-isolate');
+        if (isoEl) isoEl.checked = Boolean(wm.sogo_isolate_domains);
         document.getElementById('wm-restrict-ip').checked = Boolean(wm.restrict_by_ip);
         document.getElementById('wm-allowed-ips').value = (wm.allowed_ips || []).join(', ');
         document.getElementById('wm-ip-wrap').classList.toggle('hidden', !wm.restrict_by_ip);
@@ -7327,6 +7492,7 @@
             default_engine: document.getElementById('wm-default').value,
             roundcube_enabled: Boolean(wmServerState.roundcube?.enabled),
             sogo_enabled: Boolean(wmServerState.sogo?.enabled),
+            sogo_isolate_domains: Boolean(document.getElementById('wm-sogo-isolate')?.checked),
             snappymail_enabled: Boolean(wmServerState.snappymail?.enabled),
             enable_fail2ban: document.getElementById('wm-f2b').checked,
             restrict_by_ip: restrict,
@@ -7385,7 +7551,7 @@
     }
 
     async function loadV14Settings() {
-      await Promise.all([loadAlertsSettings(), loadBackupsSettings(), loadAPIKeysSettings(), loadModulesSettings()]);
+      await Promise.all([loadAlertsSettings(), loadBackupsSettings(), loadAPIKeysSettings(), loadModulesSettings(), loadSecurityExtras()]);
     }
 
     // --- MÓDULOS OPCIONALES (FAIL2BAN, LOGWATCH & NETDATA) ---
@@ -7580,13 +7746,127 @@
       }
       document.getElementById('btn-ub-uninst').classList.toggle('hidden', !ub.installed);
 
-      const activeMods = (f2bLiveActive ? 1 : 0) + (lw.enabled && lw.installed ? 1 : 0) + (nd.enabled && nd.service_active ? 1 : 0) + (ub.enabled && ub.service_active ? 1 : 0);
+      const cl = (st && st.clamav) || {};
+      const clc = cl.config || {};
+      document.getElementById('clam-en').checked = Boolean(clc.enabled);
+      document.getElementById('clam-rspamd').checked = clc.integrate_rspamd !== false;
+      document.getElementById('clam-action').value = clc.action || 'reject';
+      document.getElementById('clam-maxmb').value = clc.max_size_mb || 25;
+      const clb = document.getElementById('mod-clam-badge');
+      if (cl.enabled && cl.service_active) {
+        clb.className = 'badge ok';
+        const memTxt = cl.memory_rss_mb > 0 ? (' · ' + cl.memory_rss_mb.toFixed(0) + ' MB RAM') : '';
+        const rspTxt = cl.rspamd_integrated ? ' · Rspamd' : '';
+        clb.textContent = 'Activo' + rspTxt + memTxt;
+      } else if (cl.installed) {
+        clb.className = 'badge warn';
+        clb.textContent = cl.enabled ? 'Instalado (iniciando…)' : 'Instalado (detenido)';
+      } else {
+        clb.className = 'badge';
+        clb.textContent = 'No instalado';
+      }
+      document.getElementById('btn-clam-uninst').classList.toggle('hidden', !cl.installed);
+
+      const activeMods = (f2bLiveActive ? 1 : 0) + (lw.enabled && lw.installed ? 1 : 0) + (nd.enabled && nd.service_active ? 1 : 0) + (ub.enabled && ub.service_active ? 1 : 0) + (cl.enabled && cl.service_active ? 1 : 0);
       const pill = document.getElementById('snav-pill-mod');
       if (pill) {
         pill.className = 'settings-nav-pill ' + (activeMods > 0 ? 'ok' : '');
-        pill.textContent = activeMods + '/4';
+        pill.textContent = activeMods + '/5';
       }
     }
+
+    async function loadSecurityExtras() {
+      try {
+        const muRes = await api('/api/v1/extras/master-user');
+        const mu = muRes.master_user || {};
+        const muEn = document.getElementById('mu-en');
+        if (muEn) {
+          muEn.checked = Boolean(mu.enabled);
+          document.getElementById('mu-user').value = mu.username || '';
+          document.getElementById('mu-sep').value = mu.separator || '*';
+          document.getElementById('mu-pass').value = '';
+          const mub = document.getElementById('mu-badge');
+          mub.className = 'badge ' + (mu.enabled ? 'ok' : '');
+          mub.textContent = mu.enabled ? ('Activo (' + (mu.username || 'master') + ')') : 'OFF';
+        }
+      } catch (_) {}
+      try {
+        const srRes = await api('/api/v1/extras/smtp-relays');
+        renderSMTPRelaysList(srRes.relays || []);
+      } catch (_) {}
+    }
+
+    function renderSMTPRelaysList(relays) {
+      const box = document.getElementById('smtp-relays-list');
+      const badge = document.getElementById('relays-count-badge');
+      if (badge) {
+        badge.className = 'badge ' + (relays.length ? 'ok' : '');
+        badge.textContent = relays.length + (relays.length === 1 ? ' relay' : ' relays');
+      }
+      if (!box) return;
+      if (!relays.length) {
+        box.innerHTML = '<div style="color:var(--muted)">Sin relays autenticados configurados (envío directo por Postfix).</div>';
+        return;
+      }
+      box.innerHTML = relays.map(r => `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:7px 10px;border-radius:8px;background:var(--bg-panel);border:1px solid var(--border);flex-wrap:wrap">
+        <div><strong class="mono">@${escapeHtml(r.domain)}</strong> → <code class="mono">${escapeHtml(r.relay_host)}</code>${r.username ? ' · usuario: <code class="mono">' + escapeHtml(r.username) + '</code>' : ''}${r.has_password ? ' <span class="badge ok" style="font-size:10px">SASL</span>' : ''}</div>
+        <button type="button" class="btn danger sm sr-del" data-domain="${escapeHtml(r.domain)}">Quitar</button>
+      </div>`).join('');
+      box.querySelectorAll('.sr-del').forEach(b => {
+        b.addEventListener('click', async () => {
+          b.disabled = true;
+          try {
+            const res = await api('/api/v1/extras/smtp-relays?domain=' + encodeURIComponent(b.dataset.domain), { method: 'DELETE' });
+            renderSMTPRelaysList(res.relays || []);
+            setSettingsBanner('ok', '✓ Relay de ' + b.dataset.domain + ' eliminado de Postfix.');
+          } catch (e) { setSettingsBanner('err', e.message); b.disabled = false; }
+        });
+      });
+    }
+
+    document.getElementById('master-user-form')?.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const btn = document.getElementById('btn-mu-save');
+      btn.disabled = true;
+      try {
+        await api('/api/v1/extras/master-user', {
+          method: 'POST',
+          body: JSON.stringify({
+            enabled: document.getElementById('mu-en').checked,
+            username: document.getElementById('mu-user').value.trim(),
+            password: document.getElementById('mu-pass').value,
+            separator: document.getElementById('mu-sep').value,
+          }),
+        });
+        setSettingsBanner('ok', '✓ Configuración de Dovecot Master User aplicada.');
+        await loadSecurityExtras();
+      } catch (e) { setSettingsBanner('err', e.message); }
+      finally { btn.disabled = false; }
+    });
+
+    document.getElementById('smtp-relay-form')?.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const btn = document.getElementById('btn-sr-add');
+      btn.disabled = true;
+      try {
+        const res = await api('/api/v1/extras/smtp-relays', {
+          method: 'POST',
+          body: JSON.stringify({
+            domain: document.getElementById('sr-domain').value.trim(),
+            relay_host: document.getElementById('sr-host').value.trim(),
+            username: document.getElementById('sr-user').value.trim(),
+            password: document.getElementById('sr-pass').value,
+          }),
+        });
+        renderSMTPRelaysList(res.relays || []);
+        document.getElementById('sr-domain').value = '';
+        document.getElementById('sr-host').value = '';
+        document.getElementById('sr-user').value = '';
+        document.getElementById('sr-pass').value = '';
+        setSettingsBanner('ok', '✓ Relay SMTP autenticado guardado y aplicado en Postfix.');
+      } catch (e) { setSettingsBanner('err', e.message); }
+      finally { btn.disabled = false; }
+    });
 
     async function loadModulesSettings() {
       try {
@@ -7712,12 +7992,35 @@
       finally { btn.disabled = false; btn.textContent = 'Guardar y aplicar'; }
     });
 
+    document.getElementById('mod-clamav-form')?.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const btn = document.getElementById('btn-clam-apply');
+      btn.disabled = true;
+      btn.innerHTML = '<span class="spinner"></span> Aplicando…';
+      setSettingsBanner('info', 'Configurando módulo antivirus ClamAV (la primera instalación descarga las firmas de virus y puede tardar 1–3 minutos)…');
+      try {
+        const cfg = {
+          enabled: document.getElementById('clam-en').checked,
+          integrate_rspamd: document.getElementById('clam-rspamd').checked,
+          action: document.getElementById('clam-action').value,
+          max_size_mb: Number(document.getElementById('clam-maxmb').value || 25),
+        };
+        await api('/api/v1/modules/clamav', { method: 'POST', body: JSON.stringify(cfg) });
+        setSettingsBanner('ok', cfg.enabled
+          ? '✓ ClamAV activo e integrado con Rspamd.'
+          : '✓ Módulo ClamAV detenido y desvinculado de Rspamd.');
+        await loadModulesSettings();
+      } catch (e) { setSettingsBanner('err', e.message); }
+      finally { btn.disabled = false; btn.textContent = 'Guardar y aplicar'; }
+    });
+
     async function handleUninstallModule(modName, label) {
       const detailsMap = {
         fail2ban: 'Se purgará el paquete fail2ban junto con sus jails de ServerMail y se ocultará la pestaña Fail2Ban. Podrás volver a instalarlo aquí en 1 clic.',
         netdata: 'También se eliminará el repositorio APT de Netdata y se liberará la memoria y el espacio en disco.',
         logwatch: 'También se eliminarán las tareas cron automáticas de Logwatch.',
         unbound: 'Se eliminará el resolver DNS local y se restaurará automáticamente la configuración DNS por defecto de Rspamd sin afectar al sistema.',
+        clamav: 'Se detendrá y purgará ClamAV junto con sus firmas de virus (~1 GB RAM liberada) y se retirará la integración con Rspamd.',
       };
       const ok = await smConfirm({
         title: 'Desinstalar módulo ' + label,
@@ -7743,6 +8046,7 @@
     document.getElementById('btn-lw-uninst')?.addEventListener('click', () => handleUninstallModule('logwatch', 'Logwatch'));
     document.getElementById('btn-nd-uninst')?.addEventListener('click', () => handleUninstallModule('netdata', 'Netdata'));
     document.getElementById('btn-ub-uninst')?.addEventListener('click', () => handleUninstallModule('unbound', 'Unbound'));
+    document.getElementById('btn-clam-uninst')?.addEventListener('click', () => handleUninstallModule('clamav', 'ClamAV'));
 
     // Enlaces al repositorio público de código fuente (GNU AGPLv3)
     ['sidebar-agpl-link', 'agpl-repo-link'].forEach(id => {

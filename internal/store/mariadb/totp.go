@@ -70,3 +70,41 @@ func (s *Store) DisableTOTP(ctx context.Context, account string) error {
 	_, _ = s.db.ExecContext(ctx, `UPDATE admins SET totp_secret = NULL, totp_enabled = 0 WHERE username = ?`, acc)
 	return nil
 }
+
+// ResetSOGoTOTP desactiva SOGoTOTPEnabled (y limpia SOGoGoogleAuthenticatorEnabled)
+// directamente en la tabla sogo_user_profile de MariaDB como fallback seguro cuando
+// sogo-tool no está disponible o falla. Devuelve true si existía perfil y se actualizó.
+func (s *Store) ResetSOGoTOTP(ctx context.Context, email string) (bool, error) {
+	acc := strings.ToLower(strings.TrimSpace(email))
+	if acc == "" {
+		return false, nil
+	}
+	var raw sql.NullString
+	err := s.db.QueryRowContext(ctx, `SELECT c_defaults FROM sogo_user_profile WHERE c_uid = ?`, acc).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		// Si SOGo no está instalado y la tabla sogo_user_profile no existe aún, no es un error
+		if strings.Contains(strings.ToLower(err.Error()), "doesn't exist") || strings.Contains(err.Error(), "1146") {
+			return false, nil
+		}
+		return false, err
+	}
+	prefs := make(map[string]any)
+	if raw.Valid && strings.TrimSpace(raw.String) != "" {
+		if err := json.Unmarshal([]byte(raw.String), &prefs); err != nil {
+			return false, err
+		}
+	}
+	prefs["SOGoTOTPEnabled"] = 0
+	delete(prefs, "SOGoGoogleAuthenticatorEnabled")
+	updated, err := json.Marshal(prefs)
+	if err != nil {
+		return false, err
+	}
+	if _, err := s.db.ExecContext(ctx, `UPDATE sogo_user_profile SET c_defaults = ? WHERE c_uid = ?`, string(updated), acc); err != nil {
+		return false, err
+	}
+	return true, nil
+}

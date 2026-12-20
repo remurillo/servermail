@@ -30,7 +30,7 @@ func (a *serverApp) getShieldState() shield.Config {
 func (a *serverApp) withPanelShield(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
-		if strings.HasPrefix(p, "/.well-known/") || strings.HasPrefix(strings.ToLower(p), "/autodiscover/") {
+		if strings.HasPrefix(p, "/.well-known/") || strings.HasPrefix(strings.ToLower(p), "/autodiscover/") || p == "/mail/config-v1.1.xml" {
 			next.ServeHTTP(w, r)
 			return
 		}

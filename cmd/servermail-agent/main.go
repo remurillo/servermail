@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -35,7 +36,7 @@ import (
 	"servermail.es/servermail/internal/webmail"
 )
 
-const version = "2.1.2"
+const version = "2.2.0"
 
 var managedServices = []string{
 	"postfix",
@@ -232,6 +233,17 @@ func handleRequest(ctx context.Context, req agentproto.Request) agentproto.Respo
 			return errResp("invalid issue ssl payload")
 		}
 		res, err := issueDomainSSL(ctx, p)
+		if err != nil {
+			return errResp(err.Error())
+		}
+		return okJSON(res)
+
+	case agentproto.ActionDomainInspectSSL:
+		var p agentproto.DomainInspectSSLPayload
+		if err := json.Unmarshal(req.Payload, &p); err != nil {
+			return errResp("invalid inspect ssl payload")
+		}
+		res, err := inspectDomainSSL(p.MailHostname)
 		if err != nil {
 			return errResp(err.Error())
 		}
@@ -634,6 +646,17 @@ func handleRequest(ctx context.Context, req agentproto.Request) agentproto.Respo
 		}
 		return agentproto.Response{OK: true}
 
+	case agentproto.ActionSOGoReset2FA:
+		var p agentproto.SOGoReset2FAPayload
+		if err := json.Unmarshal(req.Payload, &p); err != nil {
+			return errResp("invalid sogo reset 2fa payload")
+		}
+		res, err := resetSOGo2FA(ctx, p.Email)
+		if err != nil {
+			return errResp(err.Error())
+		}
+		return okJSON(res)
+
 	case agentproto.ActionLDAPApply:
 		mc := ldapcfg.ParseMultiConfig(string(req.Payload))
 		if err := applyMultiLDAPConfig(ctx, mc); err != nil {
@@ -701,6 +724,41 @@ func handleRequest(ctx context.Context, req agentproto.Request) agentproto.Respo
 		}
 		return okJSON(st)
 
+	case agentproto.ActionModulesApplyClamAV:
+		var cfg modules.ClamAVConfig
+		if err := json.Unmarshal(req.Payload, &cfg); err != nil {
+			return errResp("invalid clamav config payload")
+		}
+		st, err := applyClamAVModule(ctx, cfg)
+		if err != nil {
+			return errResp(err.Error())
+		}
+		return okJSON(st)
+
+	case agentproto.ActionLastLoginsCollect:
+		return okJSON(collectLastLogins(ctx))
+
+	case agentproto.ActionPostfixSyncRelays:
+		var p agentproto.PostfixSyncRelaysPayload
+		if err := json.Unmarshal(req.Payload, &p); err != nil {
+			return errResp("invalid postfix relays payload")
+		}
+		if err := syncPostfixAuthRelays(ctx, p); err != nil {
+			return errResp(err.Error())
+		}
+		return agentproto.Response{OK: true}
+
+	case agentproto.ActionDovecotMasterUser:
+		var p agentproto.DovecotMasterUserPayload
+		if err := json.Unmarshal(req.Payload, &p); err != nil {
+			return errResp("invalid dovecot master user payload")
+		}
+		res, err := applyDovecotMasterUser(ctx, p)
+		if err != nil {
+			return errResp(err.Error())
+		}
+		return okJSON(res)
+
 	case agentproto.ActionModulesUninstall:
 		var p agentproto.ModulesUninstallPayload
 		if err := json.Unmarshal(req.Payload, &p); err != nil {
@@ -762,6 +820,9 @@ func applyDomainConfig(ctx context.Context, domainName, mailHostname string, has
 		if err := runCmd(ctx, 15*time.Second, "postmap", "-F", sysPaths.PostfixSNIMap); err != nil {
 			return fmt.Errorf("postmap -F: %w", err)
 		}
+		// Promover certificado real como fallback global en Postfix y Dovecot si aún usan snakeoil
+		// (evita "certificado no confiable" en clientes que conectan sin SNI, como Samsung Mail).
+		promoteDefaultFallbackCert(ctx, mailHostname)
 		toReload = append(toReload, "postfix", "dovecot")
 	}
 
@@ -769,6 +830,115 @@ func applyDomainConfig(ctx context.Context, domainName, mailHostname string, has
 		return fmt.Errorf("nginx -t failed: %w", err)
 	}
 	return reloadServices(ctx, toReload)
+}
+
+func promoteDefaultFallbackCert(ctx context.Context, mailHostname string) {
+	fullchain, privkey, _ := sysconfig.ResolveCertFiles(sysPaths, mailHostname)
+	if _, err := os.Stat(fullchain); err != nil {
+		return
+	}
+	if _, err := os.Stat(privkey); err != nil {
+		return
+	}
+	if out, err := runCmdOut(ctx, 5*time.Second, "postconf", "-h", "smtpd_tls_cert_file"); err == nil {
+		cur := strings.TrimSpace(out)
+		if cur == "" || strings.Contains(cur, "ssl-cert-snakeoil") {
+			_ = runCmd(ctx, 10*time.Second, "postconf", "-e",
+				"smtpd_tls_cert_file="+fullchain,
+				"smtpd_tls_key_file="+privkey,
+			)
+		}
+	}
+	_, _ = sysconfig.UpdateDovecotDefaultCert(sysPaths, fullchain, privkey, true)
+}
+
+func reassignDefaultFallbackAfterRemoval(ctx context.Context, removedHost string, remainingHosts []string) {
+	newFull := "/etc/ssl/certs/ssl-cert-snakeoil.pem"
+	newKey := "/etc/ssl/private/ssl-cert-snakeoil.key"
+	for _, h := range remainingHosts {
+		fc, pk, _ := sysconfig.ResolveCertFiles(sysPaths, h)
+		if _, err1 := os.Stat(fc); err1 == nil {
+			if _, err2 := os.Stat(pk); err2 == nil {
+				newFull, newKey = fc, pk
+				break
+			}
+		}
+	}
+	if out, err := runCmdOut(ctx, 5*time.Second, "postconf", "-h", "smtpd_tls_cert_file"); err == nil {
+		if strings.Contains(out, "/"+removedHost+"/") {
+			_ = runCmd(ctx, 10*time.Second, "postconf", "-e",
+				"smtpd_tls_cert_file="+newFull,
+				"smtpd_tls_key_file="+newKey,
+			)
+		}
+	}
+	if sysconfig.DovecotDefaultCertPointsTo(sysPaths, removedHost) {
+		_, _ = sysconfig.UpdateDovecotDefaultCert(sysPaths, newFull, newKey, false)
+	}
+}
+
+func inspectDomainSSL(mailHostname string) (agentproto.SSLResult, error) {
+	if err := sysconfig.ValidateHostname(mailHostname); err != nil {
+		return agentproto.SSLResult{}, err
+	}
+	fullchain, _, provider := sysconfig.ResolveCertFiles(sysPaths, mailHostname)
+	meta, err := sysconfig.ReadCertMetadata(fullchain)
+	if err != nil {
+		return agentproto.SSLResult{
+			MailHostname: mailHostname,
+			Active:       false,
+		}, nil
+	}
+	return agentproto.SSLResult{
+		MailHostname: mailHostname,
+		Provider:     provider,
+		Issuer:       meta.Issuer,
+		ExpiresAt:    meta.ExpiresAt.Format(time.RFC3339),
+		DNSNames:     meta.DNSNames,
+		Active:       true,
+	}, nil
+}
+
+// resolveCertDomainsForIssue devuelve mailHostname más autoconfig.<domain> y autodiscover.<domain>
+// siempre que estos últimos resuelvan en DNS hacia la misma IP que mailHostname.
+func resolveCertDomainsForIssue(ctx context.Context, domainName, mailHostname string) []string {
+	domains := []string{mailHostname}
+	dnsCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+
+	mailAddrs, err := net.DefaultResolver.LookupIPAddr(dnsCtx, mailHostname)
+	if err != nil || len(mailAddrs) == 0 {
+		return domains
+	}
+	mailIPs := make(map[string]struct{}, len(mailAddrs))
+	for _, a := range mailAddrs {
+		mailIPs[a.IP.String()] = struct{}{}
+	}
+
+	candidates := []string{"autoconfig." + domainName, "autodiscover." + domainName}
+	for _, cand := range candidates {
+		cand = strings.ToLower(strings.TrimSpace(cand))
+		if cand == mailHostname || sysconfig.ValidateHostname(cand) != nil {
+			continue
+		}
+		cCtx, cCancel := context.WithTimeout(ctx, 3*time.Second)
+		addrs, err := net.DefaultResolver.LookupIPAddr(cCtx, cand)
+		cCancel()
+		if err != nil {
+			continue
+		}
+		matched := false
+		for _, a := range addrs {
+			if _, ok := mailIPs[a.IP.String()]; ok {
+				matched = true
+				break
+			}
+		}
+		if matched {
+			domains = append(domains, cand)
+		}
+	}
+	return domains
 }
 
 func issueDomainSSL(ctx context.Context, p agentproto.DomainIssueSSLPayload) (agentproto.SSLResult, error) {
@@ -779,26 +949,56 @@ func issueDomainSSL(ctx context.Context, p agentproto.DomainIssueSSLPayload) (ag
 		return agentproto.SSLResult{}, err
 	}
 
-	// Asegurar vhost HTTP para validación ACME antes de invocar Certbot
-	if err := applyDomainConfig(ctx, p.Domain, p.MailHostname, false, "none"); err != nil {
-		return agentproto.SSLResult{}, fmt.Errorf("prepare http vhost: %w", err)
+	// Asegurar vhost Nginx con /.well-known/acme-challenge/ en puerto 80 sin tumbar HTTPS si ya existe cert válido
+	existingFull, existingKey, _ := sysconfig.ResolveCertFiles(sysPaths, p.MailHostname)
+	_, errF := os.Stat(existingFull)
+	_, errK := os.Stat(existingKey)
+	hasExistingCert := errF == nil && errK == nil
+	prepWM := "none"
+	if hasExistingCert {
+		prepWM = p.WebmailEngine
+	}
+	if err := applyDomainConfig(ctx, p.Domain, p.MailHostname, hasExistingCert, prepWM); err != nil {
+		if hasExistingCert {
+			if err2 := applyDomainConfig(ctx, p.Domain, p.MailHostname, false, "none"); err2 != nil {
+				return agentproto.SSLResult{}, fmt.Errorf("prepare http vhost: %w", err2)
+			}
+		} else {
+			return agentproto.SSLResult{}, fmt.Errorf("prepare http vhost: %w", err)
+		}
 	}
 
-	args := []string{
-		"certonly",
-		"--webroot", "-w", "/var/www/html",
-		"--non-interactive",
-		"--agree-tos",
-		"-d", p.MailHostname,
-	}
-	if strings.TrimSpace(p.Email) != "" {
-		args = append(args, "--email", strings.TrimSpace(p.Email))
-	} else {
-		args = append(args, "--register-unsafely-without-email")
+	certDomains := resolveCertDomainsForIssue(ctx, p.Domain, p.MailHostname)
+	buildCertbotArgs := func(doms []string) []string {
+		args := []string{
+			"certonly",
+			"--webroot", "-w", "/var/www/html",
+			"--non-interactive",
+			"--agree-tos",
+			"--cert-name", p.MailHostname,
+			"--expand",
+			"--keep-until-expiring",
+		}
+		for _, d := range doms {
+			args = append(args, "-d", d)
+		}
+		if strings.TrimSpace(p.Email) != "" {
+			args = append(args, "--email", strings.TrimSpace(p.Email))
+		} else {
+			args = append(args, "--register-unsafely-without-email")
+		}
+		return args
 	}
 
-	if err := runCmd(ctx, 90*time.Second, "certbot", args...); err != nil {
-		return agentproto.SSLResult{}, fmt.Errorf("certbot failed: %w", err)
+	if err := runCmd(ctx, 90*time.Second, "certbot", buildCertbotArgs(certDomains)...); err != nil {
+		// Si falló intentando incluir autoconfig/autodiscover (p. ej. proxy/CDN), reintentar solo con mailHostname
+		if len(certDomains) > 1 {
+			if err2 := runCmd(ctx, 90*time.Second, "certbot", buildCertbotArgs([]string{p.MailHostname})...); err2 != nil {
+				return agentproto.SSLResult{}, fmt.Errorf("certbot failed: %w", err2)
+			}
+		} else {
+			return agentproto.SSLResult{}, fmt.Errorf("certbot failed: %w", err)
+		}
 	}
 
 	// Si existía un certificado personalizado previo, retirarlo para pasar a Let's Encrypt automático
@@ -823,6 +1023,7 @@ func issueDomainSSL(ctx context.Context, p agentproto.DomainIssueSSLPayload) (ag
 		Provider:     "letsencrypt",
 		Issuer:       issuer,
 		ExpiresAt:    meta.ExpiresAt.Format(time.RFC3339),
+		DNSNames:     meta.DNSNames,
 		Active:       true,
 	}, nil
 }
@@ -848,6 +1049,7 @@ func installCustomDomainSSL(ctx context.Context, p agentproto.DomainInstallCusto
 		Provider:     "custom",
 		Issuer:       meta.Issuer,
 		ExpiresAt:    meta.ExpiresAt.Format(time.RFC3339),
+		DNSNames:     meta.DNSNames,
 		Active:       true,
 	}, nil
 }
@@ -875,16 +1077,9 @@ func deleteDomainSSL(ctx context.Context, p agentproto.DomainDeleteSSLPayload) e
 		return fmt.Errorf("postmap -F: %w", err)
 	}
 
-	// 2. Si el certificado global por defecto de Postfix apuntaba a este hostname, pasar a fallback snakeoil
-	//    para evitar que Postfix falle al recargar tras eliminar el certificado.
-	if out, err := runCmdOut(ctx, 5*time.Second, "postconf", "-h", "smtpd_tls_cert_file"); err == nil {
-		if strings.Contains(out, "/"+p.MailHostname+"/") {
-			_ = runCmd(ctx, 10*time.Second, "postconf", "-e",
-				"smtpd_tls_cert_file=/etc/ssl/certs/ssl-cert-snakeoil.pem",
-				"smtpd_tls_key_file=/etc/ssl/private/ssl-cert-snakeoil.key",
-			)
-		}
-	}
+	// 2. Si el certificado global por defecto de Postfix o Dovecot apuntaba a este hostname,
+	//    reasignarlo a otro dominio SSL activo o volver a snakeoil si no queda ninguno.
+	reassignDefaultFallbackAfterRemoval(ctx, p.MailHostname, hosts)
 
 	// 3. Devolver el vhost de Nginx a modo solo HTTP (mantiene /.well-known/acme-challenge/ para futuras emisiones)
 	if _, err := sysconfig.WriteNginxDomainVhostWithWebmail(sysPaths, p.Domain, p.MailHostname, false, "none"); err != nil {
@@ -931,14 +1126,7 @@ func removeDomainConfig(ctx context.Context, p agentproto.DomainRemovePayload) e
 		_ = runCmd(ctx, 15*time.Second, "postmap", "-F", sysPaths.PostfixSNIMap)
 	}
 	if p.PurgeSSL {
-		if out, err := runCmdOut(ctx, 5*time.Second, "postconf", "-h", "smtpd_tls_cert_file"); err == nil {
-			if strings.Contains(out, "/"+p.MailHostname+"/") {
-				_ = runCmd(ctx, 10*time.Second, "postconf", "-e",
-					"smtpd_tls_cert_file=/etc/ssl/certs/ssl-cert-snakeoil.pem",
-					"smtpd_tls_key_file=/etc/ssl/private/ssl-cert-snakeoil.key",
-				)
-			}
-		}
+		reassignDefaultFallbackAfterRemoval(ctx, p.MailHostname, hosts)
 	}
 	_ = reloadServices(ctx, []string{"postfix", "dovecot", "nginx"})
 	if p.PurgeSSL {

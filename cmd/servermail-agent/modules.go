@@ -38,11 +38,13 @@ const (
 	netdataYumRepoPath    = "/etc/yum.repos.d/netdata-servermail.repo"
 	netdataGPGKeyURL      = "https://repo.netdata.cloud/netdatabot.gpg.key"
 	netdataProxyURLPath    = "/servermail/netdata/"
-	unboundBinPath         = "/usr/sbin/unbound"
-	unboundDefaultEnvPath  = "/etc/default/unbound"
-	unboundListenAddr      = "127.0.0.1:53"
-	rspamdLocalOptionsPath = "/etc/rspamd/local.d/options.inc"
-	servermailManagedTag   = "# Gestionado automáticamente por ServerMail"
+	unboundBinPath           = "/usr/sbin/unbound"
+	unboundDefaultEnvPath    = "/etc/default/unbound"
+	unboundListenAddr        = "127.0.0.1:53"
+	rspamdLocalOptionsPath   = "/etc/rspamd/local.d/options.inc"
+	rspamdLocalAntivirusPath = "/etc/rspamd/local.d/antivirus.conf"
+	clamdBinPath             = "/usr/sbin/clamd"
+	servermailManagedTag     = "# Gestionado automáticamente por ServerMail"
 	maxLogwatchPreviewLen  = 64 * 1024
 )
 
@@ -146,6 +148,22 @@ func inspectModulesStatus(ctx context.Context, cfg modules.Config) modules.Statu
 		ubRspamd = true
 	}
 
+	clamUnit, clamSock := detectClamAVUnitAndSocket()
+	clamVer, clamPkg := dpkgVersion(ctx, "clamav-daemon")
+	if !clamPkg {
+		clamVer, clamPkg = dpkgVersion(ctx, "clamd")
+	}
+	clamInstalled := clamPkg || fileExists(clamdBinPath)
+	clamActive := clamInstalled && isSystemdActive(ctx, clamUnit)
+	clamMem := 0.0
+	if clamActive {
+		clamMem = systemdMemoryMB(ctx, clamUnit)
+	}
+	clamRspamd := false
+	if b, err := os.ReadFile(rspamdLocalAntivirusPath); err == nil && strings.Contains(string(b), "clamav") {
+		clamRspamd = true
+	}
+
 	return modules.Status{
 		Fail2Ban: modules.Fail2BanStatus{
 			Installed:     f2bInstalled,
@@ -181,7 +199,95 @@ func inspectModulesStatus(ctx context.Context, cfg modules.Config) modules.Statu
 			Version:          ubVer,
 			Config:           cfg.Unbound,
 		},
+		ClamAV: modules.ClamAVStatus{
+			Installed:        clamInstalled,
+			Enabled:          cfg.ClamAV.Enabled,
+			ServiceActive:    clamActive,
+			RspamdIntegrated: clamRspamd,
+			MemoryRSSMB:      clamMem,
+			SocketPath:       clamSock,
+			Version:          clamVer,
+			Config:           cfg.ClamAV,
+		},
 	}
+}
+
+func detectClamAVUnitAndSocket() (unit, sock string) {
+	if distro.Detect().IsRPM() {
+		return "clamd@scan", "/run/clamd.scan/clamd.sock"
+	}
+	return "clamav-daemon", "/run/clamav/clamd.ctl"
+}
+
+func removeManagedRspamdAntivirus(ctx context.Context) {
+	if b, err := os.ReadFile(rspamdLocalAntivirusPath); err == nil && strings.Contains(string(b), servermailManagedTag) {
+		_ = os.Remove(rspamdLocalAntivirusPath)
+		if err := runCmd(ctx, 15*time.Second, "systemctl", "reload", "rspamd"); err != nil {
+			_ = runCmd(ctx, 20*time.Second, "systemctl", "restart", "rspamd")
+		}
+	}
+}
+
+func applyClamAVModule(ctx context.Context, cfg modules.ClamAVConfig) (modules.ClamAVStatus, error) {
+	if err := modules.ValidateClamAVConfig(&cfg); err != nil {
+		return modules.ClamAVStatus{}, err
+	}
+	unit, sock := detectClamAVUnitAndSocket()
+	isRPM := distro.Detect().IsRPM()
+
+	if cfg.Enabled {
+		if !fileExists(clamdBinPath) {
+			_ = aptUpdateNonInteractive(ctx)
+			pkgs := []string{"clamav-daemon", "clamav-freshclam"}
+			if isRPM {
+				pkgs = []string{"clamd", "clamav-update"}
+			}
+			if err := aptInstallNonInteractive(ctx, pkgs...); err != nil {
+				return modules.ClamAVStatus{}, err
+			}
+		}
+		// Actualizar firmas iniciales si la base de datos de ClamAV aún está vacía
+		if !fileExists("/var/lib/clamav/main.cvd") && !fileExists("/var/lib/clamav/main.cld") {
+			_ = runCmd(ctx, 10*time.Second, "systemctl", "stop", "clamav-freshclam")
+			_ = runCmd(ctx, 180*time.Second, "freshclam")
+		}
+		_ = runCmd(ctx, 20*time.Second, "systemctl", "enable", "--now", "clamav-freshclam")
+		_ = runCmd(ctx, 20*time.Second, "systemctl", "enable", unit)
+		if err := runCmd(ctx, 90*time.Second, "systemctl", "restart", unit); err != nil {
+			return modules.ClamAVStatus{}, fmt.Errorf("restart %s (verifica RAM disponible >= 2 GB): %w", unit, err)
+		}
+		// Asegurar que _rspamd pueda acceder al socket local si el grupo clamav existe
+		_ = runCmd(ctx, 5*time.Second, "usermod", "-aG", "clamav", "_rspamd")
+
+		if cfg.IntegrateRspamd {
+			if err := os.MkdirAll(filepath.Dir(rspamdLocalAntivirusPath), 0o755); err != nil {
+				return modules.ClamAVStatus{}, fmt.Errorf("mkdir /etc/rspamd/local.d: %w", err)
+			}
+			if err := os.WriteFile(rspamdLocalAntivirusPath, []byte(modules.RenderRspamdAntivirusConf(cfg, sock)), 0o644); err != nil {
+				return modules.ClamAVStatus{}, fmt.Errorf("write %s: %w", rspamdLocalAntivirusPath, err)
+			}
+			if _, err := exec.LookPath("rspamadm"); err == nil {
+				if err := runCmd(ctx, 15*time.Second, "rspamadm", "configtest"); err != nil {
+					_ = os.Remove(rspamdLocalAntivirusPath)
+					return modules.ClamAVStatus{}, fmt.Errorf("rspamadm configtest tras configurar ClamAV: %w", err)
+				}
+			}
+			if err := runCmd(ctx, 15*time.Second, "systemctl", "reload", "rspamd"); err != nil {
+				_ = runCmd(ctx, 20*time.Second, "systemctl", "restart", "rspamd")
+			}
+		} else {
+			removeManagedRspamdAntivirus(ctx)
+		}
+	} else {
+		removeManagedRspamdAntivirus(ctx)
+		if fileExists(clamdBinPath) {
+			_ = runCmd(ctx, 20*time.Second, "systemctl", "disable", "--now", unit)
+			_ = runCmd(ctx, 20*time.Second, "systemctl", "disable", "--now", "clamav-freshclam")
+		}
+	}
+
+	st := inspectModulesStatus(ctx, modules.Config{ClamAV: cfg})
+	return st.ClamAV, nil
 }
 
 func aptUpdateNonInteractive(ctx context.Context) error {
@@ -789,7 +895,25 @@ func uninstallOptionalModule(ctx context.Context, modName string) error {
 		}
 		return nil
 
+	case "clamav":
+		removeManagedRspamdAntivirus(ctx)
+		unit, _ := detectClamAVUnitAndSocket()
+		_ = runCmd(ctx, 20*time.Second, "systemctl", "disable", "--now", unit)
+		_ = runCmd(ctx, 20*time.Second, "systemctl", "disable", "--now", "clamav-freshclam")
+		var pkgs []string
+		for _, p := range []string{"clamav-daemon", "clamav-freshclam", "clamd", "clamav-update"} {
+			if _, ok := dpkgVersion(ctx, p); ok {
+				pkgs = append(pkgs, p)
+			}
+		}
+		if len(pkgs) > 0 {
+			if err := aptPurgeNonInteractive(ctx, pkgs...); err != nil {
+				return err
+			}
+		}
+		return nil
+
 	default:
-		return fmt.Errorf("módulo no soportado: %q (usa fail2ban, logwatch, netdata o unbound)", modName)
+		return fmt.Errorf("módulo no soportado: %q (usa fail2ban, logwatch, netdata, unbound o clamav)", modName)
 	}
 }

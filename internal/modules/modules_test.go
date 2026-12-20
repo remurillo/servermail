@@ -181,3 +181,28 @@ func TestValidateAndRenderUnbound(t *testing.T) {
 		t.Fatalf("unexpected rspamd options.inc:\n%s", rspamdOpts)
 	}
 }
+
+func TestValidateAndRenderClamAV(t *testing.T) {
+	cfg := DefaultConfig().ClamAV
+	cfg.Enabled = true
+	cfg.Action = "reject"
+	cfg.MaxSizeMB = 30
+	if err := ValidateClamAVConfig(&cfg); err != nil {
+		t.Fatalf("ValidateClamAVConfig: %v", err)
+	}
+	conf := RenderRspamdAntivirusConf(cfg, "/run/clamav/clamd.ctl")
+	for _, want := range []string{
+		`action = "reject";`,
+		`servers = "/run/clamav/clamd.ctl";`,
+		`symbol = "CLAM_VIRUS";`,
+	} {
+		if !strings.Contains(conf, want) {
+			t.Fatalf("missing %q in antivirus.conf:\n%s", want, conf)
+		}
+	}
+	bad := cfg
+	bad.Action = "explode"
+	if err := ValidateClamAVConfig(&bad); err == nil {
+		t.Fatal("expected error for invalid clamav action")
+	}
+}

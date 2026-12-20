@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GNU%20AGPLv3-10b981.svg" alt="Licencia: GNU AGPLv3" /></a>
-  <a href="https://github.com/remurillo/servermail/releases/latest"><img src="https://img.shields.io/badge/Release-v2.1.2-38bdf8.svg" alt="Release v2.1.2" /></a>
+  <a href="https://github.com/remurillo/servermail/releases/latest"><img src="https://img.shields.io/badge/Release-v2.2.0-38bdf8.svg" alt="Release v2.2.0" /></a>
   <a href="https://servermail.es"><img src="https://img.shields.io/badge/Web-servermail.es-0ea5e9.svg" alt="Web oficial" /></a>
   <a href="https://demo.servermail.es"><img src="https://img.shields.io/badge/Demo-En%20vivo-22c55e.svg" alt="Demo en vivo" /></a>
 </p>
