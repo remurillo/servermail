@@ -456,11 +456,11 @@ func RenderSOGoConfigWithOptions(dbUser, dbPass, dbName string, isolateDomains b
   SOGoEnableEMailAlarms = YES;
 
   /* Exchange ActiveSync (EAS) — Samsung Mail, Android, iOS, Outlook */
+  /* No fijar SOGoMaximumSyncWindowSize ni SOGoMaximumSyncResponseSize:
+     en Samsung Galaxy (One UI) provocan bucles SyncKey / contactos vacíos. */
   SOGoMaximumPingInterval = 3540;
   SOGoMaximumSyncInterval = 3540;
   SOGoInternalSyncInterval = 30;
-  SOGoMaximumSyncWindowSize = 100;
-  SOGoMaximumSyncResponseSize = 2048;
 
   SOGoIMAPServer = "imaps://127.0.0.1:993/?tlsVerifyMode=allowInsecureLocalhost";
   SOGoIMAPAclStyle = rfc4314;

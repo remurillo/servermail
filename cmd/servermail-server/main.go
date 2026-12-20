@@ -30,7 +30,7 @@ import (
 	"servermail.es/servermail/web"
 )
 
-const version = "2.2.2"
+const version = "2.2.3"
 
 type serverApp struct {
 	configPath  string

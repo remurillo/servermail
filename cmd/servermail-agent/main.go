@@ -36,7 +36,7 @@ import (
 	"servermail.es/servermail/internal/webmail"
 )
 
-const version = "2.2.2"
+const version = "2.2.3"
 
 var managedServices = []string{
 	"postfix",

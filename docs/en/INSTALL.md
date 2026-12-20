@@ -1,4 +1,4 @@
-# ServerMail v2.2.2 — Quick Install Guide
+# ServerMail v2.2.3 — Quick Install Guide
 
 ## A) Server (Debian 12/13, Ubuntu 22.04/24.04/26.04, or Fedora 44/45 VPS)
 
@@ -22,8 +22,8 @@ curl -fsSL https://servermail.es/install.sh | sudo bash -s -- --server
 
 3. Upload and install the `.deb` package non-interactively:
    ```bash
-   scp dist/servermail-server_2.2.2_amd64.deb root@VPS_IP:/tmp/
-   ssh root@VPS_IP "apt update && DEBIAN_FRONTEND=noninteractive apt install -y /tmp/servermail-server_2.2.2_amd64.deb && rm -f /tmp/servermail-server_2.2.2_amd64.deb"
+   scp dist/servermail-server_2.2.3_amd64.deb root@VPS_IP:/tmp/
+   ssh root@VPS_IP "apt update && DEBIAN_FRONTEND=noninteractive apt install -y /tmp/servermail-server_2.2.3_amd64.deb && rm -f /tmp/servermail-server_2.2.3_amd64.deb"
    ```
 
 4. Check the generated initial credentials:
@@ -50,8 +50,8 @@ curl -fsSL https://servermail.es/install.sh | sudo bash -s -- --desktop
 
 Or from a local package:
 ```bash
-sudo apt install -y ./dist/servermail-desktop_2.2.2_amd64.deb      # Debian / Ubuntu
-sudo dnf install -y ./dist/servermail-desktop-2.2.2-1.x86_64.rpm   # Fedora
+sudo apt install -y ./dist/servermail-desktop_2.2.3_amd64.deb      # Debian / Ubuntu
+sudo dnf install -y ./dist/servermail-desktop-2.2.3-1.x86_64.rpm   # Fedora
 ```
 
 ---

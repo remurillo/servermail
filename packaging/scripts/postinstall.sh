@@ -299,7 +299,12 @@ EOF
     # (fuera del bloqueo de dpkg/dnf que impide ejecutar apt/dnf dentro de postinstall.sh).
     if [[ -f /etc/sogo/sogo.conf ]] && ! grep -q "SOGoMaximumPingInterval" /etc/sogo/sogo.conf 2>/dev/null; then
       sed -i 's/WOWorkersCount = 3;/WOWorkersCount = 15;/g' /etc/sogo/sogo.conf || true
-      sed -i '/WOPort =/a\  WOWatchDogRequestTimeout = 60;\n  SOGoPasswordChangeEnabled = NO;\n  SOGoMaximumPingInterval = 3540;\n  SOGoMaximumSyncInterval = 3540;\n  SOGoInternalSyncInterval = 30;\n  SOGoMaximumSyncWindowSize = 100;\n  SOGoMaximumSyncResponseSize = 2048;' /etc/sogo/sogo.conf || true
+      sed -i '/WOPort =/a\  WOWatchDogRequestTimeout = 60;\n  SOGoPasswordChangeEnabled = NO;\n  SOGoMaximumPingInterval = 3540;\n  SOGoMaximumSyncInterval = 3540;\n  SOGoInternalSyncInterval = 30;' /etc/sogo/sogo.conf || true
+      SOGO_NEED_RESTART=1
+    fi
+    # Eliminar límites fijos de ActiveSync que provocan bucles SyncKey / contactos vacíos en Samsung Galaxy
+    if [[ -f /etc/sogo/sogo.conf ]] && grep -qE '^[[:space:]]*(SOGoMaximumSyncWindowSize|SOGoMaximumSyncResponseSize)[[:space:]]*=' /etc/sogo/sogo.conf 2>/dev/null; then
+      sed -i -E '/^[[:space:]]*(SOGoMaximumSyncWindowSize|SOGoMaximumSyncResponseSize)[[:space:]]*=/d' /etc/sogo/sogo.conf || true
       SOGO_NEED_RESTART=1
     fi
     if [[ -f /etc/sogo/sogo.conf ]] && ! grep -q "OCSCacheFolderURL" /etc/sogo/sogo.conf 2>/dev/null; then
