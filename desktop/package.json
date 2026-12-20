@@ -1,7 +1,7 @@
 {
   "name": "servermail-desktop",
   "private": true,
-  "version": "2.2.1",
+  "version": "2.2.2",
   "license": "AGPL-3.0-only",
   "description": "ServerMail — Gestión de servidores de correo. Dominios, cuentas, buzones, alias y seguridad desde un único panel.",
   "scripts": {

@@ -314,6 +314,21 @@ ALTER TABLE mailboxes ADD COLUMN IF NOT EXISTS last_login_ip VARCHAR(64) DEFAULT
 ALTER TABLE mailboxes ADD COLUMN IF NOT EXISTS must_change_password TINYINT(1) NOT NULL DEFAULT 0;
 ALTER TABLE mailboxes ADD COLUMN IF NOT EXISTS password_expires_at DATETIME DEFAULT NULL;
 
+-- Tabla de caché SOGo (requerida por Exchange ActiveSync en MariaDB con modo estricto)
+CREATE TABLE IF NOT EXISTS sogo_cache_folder (
+    c_uid          VARCHAR(255)      NOT NULL DEFAULT '',
+    c_path         VARCHAR(255)      NOT NULL,
+    c_parent_path  VARCHAR(255)               DEFAULT NULL,
+    c_type         TINYINT UNSIGNED  NOT NULL DEFAULT 0,
+    c_creationdate INT(11)           NOT NULL DEFAULT 0,
+    c_lastmodified INT(11)           NOT NULL DEFAULT 0,
+    c_version      INT(11)           NOT NULL DEFAULT 0,
+    c_deleted      TINYINT(4)        NOT NULL DEFAULT 0,
+    c_content      LONGTEXT,
+    PRIMARY KEY (c_uid, c_path)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci ROW_FORMAT=DYNAMIC;
+ALTER TABLE sogo_cache_folder MODIFY c_uid VARCHAR(255) NOT NULL DEFAULT '';
+
 CREATE OR REPLACE VIEW sogo_view AS
 SELECT
     email AS c_uid,

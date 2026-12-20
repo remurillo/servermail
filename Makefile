@@ -1,7 +1,7 @@
 .PHONY: build test clean package-deb package-rpm sync-desktop
 
 BIN_DIR := bin
-VERSION := 2.2.1
+VERSION := 2.2.2
 ARCH    := amd64
 
 sync-desktop:
