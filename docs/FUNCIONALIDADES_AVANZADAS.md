@@ -28,7 +28,7 @@ Acceso del usuario final con su email y contraseña en una vista simplificada de
 | **Listas de correo y Alias ilimitados** | Tablas `aliases` y `mailing_lists` en MariaDB consultadas por Postfix (`virtual_alias_maps`), con política de acceso opcional (pública, solo dominio, solo miembros, moderada). |
 | **Forwarding de dominio** | Reglas en `virtual_alias_maps` para reenvío a nivel de dominio. |
 | **BCC de dominio (entrante y saliente)** | `sender_bcc_maps` y `recipient_bcc_maps` en Postfix consultando MariaDB. |
-| **Relay / Transporte personalizado** | `transport_maps` en Postfix por dominio (p. ej. enrutar un dominio hacia otro servidor SMTP o servicio relay). |
+| **Relay / Transporte personalizado y Relays SASL** | `transport_maps` para correo entrante y `sender_dependent_relayhost_maps` + `smtp_sasl_password_maps` para relays salientes autenticados por dominio (Amazon SES, Brevo, Mailgun…). |
 | **Alias Domain** | Tabla `alias_domains` (`dominio-alias.com` → `dominio-principal.com`) en Postfix, evitando duplicar buzones. |
 | **Catch-all** | Entrada `@dominio.com` en `virtual_alias_maps` hacia el buzón designado (con aviso de seguridad sobre spam). |
 
@@ -43,7 +43,9 @@ Acceso del usuario final con su email y contraseña en una vista simplificada de
 | **BCC individual (entrante y saliente)** | `sender_bcc_maps` y `recipient_bcc_maps` por usuario en Postfix. |
 | **Relay por usuario** | `transport_maps` específico de usuario en Postfix. |
 | **Alias addresses** | Múltiples direcciones adicionales apuntando al mismo buzón (y permitidas como remitente en `smtpd_sender_login_maps`). |
-| **Informe de cuota en tiempo real** | Dovecot `dict` SQL (`used_quota`: bytes y número de mensajes) actualizado en vivo + consultas bajo demanda con `doveadm quota get`, visualizado con barras de uso y alertas al 80% / 95%. |
+| **Informe de cuota y último acceso (*Last Login*)** | Dovecot `dict` SQL (`used_quota`) + `doveadm quota get` con alertas al 80% / 95%, más registro automático del último acceso (fecha, protocolo IMAP/POP3/Sieve/Portal e IP). |
+| **Seguridad de buzón (2FA y política de contraseña)** | Botón **Reset 2FA** en 1 clic (ServerMail + SOGo vía `sogo-tool`/MariaDB + `memcached` + aviso Fail2Ban), opción de forzar cambio de contraseña al entrar en el portal y fecha de caducidad opcional. |
+| **Exchange ActiveSync (SOGo) y Master User** | ActiveSync nativo (`sogo-activesync`, `PREFORK=15`, `OCSCacheFolderURL`, Autodiscover `MobileSync`, recordatorios por email y aislamiento opcional multi-dominio) y Dovecot Master User opcional para migraciones `imapsync`. |
 
 ---
 
@@ -55,6 +57,12 @@ Acceso del usuario final con su email y contraseña en una vista simplificada de
 ### Throttling / Rate Limiting (global, por dominio y por usuario)
 - Control de volumen de envío y recepción (mensajes por minuto/hora/día, número máximo de destinatarios, tamaño máximo de mensaje).
 - Implementado mediante el módulo **`ratelimit` de Rspamd** + límites en Postfix (`message_size_limit`, `smtpd_recipient_limit`) y alertas en el panel si una cuenta dispara picos sospechosos (detección temprana de cuentas comprometidas).
+
+### Aprendizaje automático Spam/Ham, adjuntos, auto-limpieza y Antivirus ClamAV
+- **`imapsieve` → Rspamd**: Dovecot 2.3 y 2.4+ entrenan automáticamente `rspamc learn_spam` / `learn_ham` al mover correos hacia o desde `Junk` (`mail_max_userip_connections = 50`).
+- **Bloqueo de adjuntos peligrosos**: lista configurable de extensiones en Rspamd (`SERVERMAIL_BLOCKED_EXTENSIONS`).
+- **Auto-limpieza de `Trash` y `Junk`**: cron diario opcional con `doveadm expunge` por días de retención.
+- **Módulo opcional ClamAV**: escaneo antivirus de adjuntos integrado con Rspamd (`antivirus.conf`) activable en 1 clic desde **Ajustes → Módulos** (recomendado con ≥ 2–4 GB RAM).
 
 ### Restricciones de servicio por dominio y por usuario
 Flags booleanos independientes (heredables de dominio a usuario, con override por usuario):

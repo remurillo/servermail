@@ -66,8 +66,8 @@ Al crear o seleccionar un dominio verás:
   8. **`PTR / rDNS`**: se configura una sola vez en tu proveedor VPS (p. ej. *Hetzner → Networking / Primary IPs → Edit Reverse DNS*) usando el subdominio principal (`mail.<dominio>`), coincidiendo con el registro `A` y `myhostname` de Postfix.
 - **Comprobar DNS ahora**: consulta en vivo todos los registros y marca verde (`OK`), ámbar (`WARN`) o rojo (`FAIL`).
 - **Auditoría DNS Global (todos los dominios)**: accesible desde el botón **`DNS`** en la barra lateral de Dominios o **`Comprobar DNS (todos)`** en *Resumen & RBL*. Comprueba todos los dominios secuencialmente con barra de progreso en vivo, filtros por estado (`OK` / `WARN` / `FAIL`), píldoras por registro con *hover* para inspeccionar el valor detectado vs esperado, desplegable con botón **Copiar** y re-comprobación de avisos/fallos en 1 clic.
-- **Emitir SSL y activar SNI**: ejecuta Certbot automáticamente con barra de progreso en vivo (3 pasos), configura SNI en Postfix (`vmail_ssl.map` + `postmap -F`), Dovecot (`/etc/dovecot/servermail.d/<mail>.conf`) y Nginx HTTPS, y recarga los servicios sin cortar sesiones. La renovación automática queda garantizada por el hook global `/etc/letsencrypt/renewal-hooks/deploy/servermail-cert-deploy.sh`.
-- **Perfil iOS/macOS**: descarga un archivo `.mobileconfig` listo para configurar Apple Mail en 1 toque. Además el servidor sirve automáticamente `/.well-known/autoconfig/mail/config-v1.1.xml` (Thunderbird) y `/autodiscover/autodiscover.xml` (Outlook).
+- **Emitir / Ampliar SSL y activar SNI**: ejecuta Certbot automáticamente con barra de progreso en vivo (3 pasos), detecta si `autoconfig.<dominio>` y `autodiscover.<dominio>` apuntan al servidor y los incluye automáticamente en el certificado (`--expand --cert-name`), configura SNI en Postfix (`vmail_ssl.map` + `postmap -F`), Dovecot (`/etc/dovecot/servermail.d/<mail>.conf`) y Nginx HTTPS, y promueve automáticamente el primer certificado SSL válido como certificado global por defecto en Dovecot y Postfix (evitando que clientes sin SNI como Samsung Mail reciban `snakeoil`). Si un dominio antiguo aún no incluye `autoconfig`/`autodiscover`, el panel muestra el aviso y el botón **«Ampliar SSL (autoconfig/autodiscover)»**. La renovación automática queda garantizada por el hook global `/etc/letsencrypt/renewal-hooks/deploy/servermail-cert-deploy.sh`.
+- **Perfil iOS/macOS, Autoconfig y Autodiscover (`MobileSync`)**: descarga un archivo `.mobileconfig` listo para configurar Apple Mail en 1 toque. Además el servidor sirve automáticamente `/mail/config-v1.1.xml` y `/.well-known/autoconfig/mail/config-v1.1.xml` (Thunderbird/Android), así como `/autodiscover/autodiscover.xml` (tanto IMAP/SMTP para Outlook clásico como esquema `MobileSync` para Exchange ActiveSync en Samsung Mail, Android, iOS y Outlook).
 
 ---
 
@@ -75,11 +75,13 @@ Al crear o seleccionar un dominio verás:
 
 ### Pestaña «Buzones» (dentro de cada dominio)
 - **Crear buzón**: indica usuario (sin `@dominio`), nombre visible, contraseña (mín. 8 caracteres, guardada en formato `{SSHA512}` compatible con Dovecot) y cuota en MB.
-- **Cuota en tiempo real**: barra visual de MB usados frente a cuota máxima.
-- **Acciones rápidas**: botón **Perfil Pro**, **Sync cuota**, **Clave** (cambiar contraseña al instante) y **Borrar**.
+- **Cuota y último acceso en tiempo real**: barra visual de MB usados frente a cuota máxima y **Last Login Tracking** (última fecha de acceso, protocolo IMAP/POP3/Sieve/Portal e IP).
+- **Acciones rápidas**: botón **Perfil Pro** (incluye política de contraseñas: forzar cambio en el portal y fecha de caducidad opcional), **Sync cuota**, **Clave** (cambiar contraseña al instante), **Reset 2FA** (desactiva el doble factor TOTP tanto en ServerMail como en SOGo vía `sogo-tool` + fallback MariaDB, reinicia `memcached` y avisa si hay bloqueos en Fail2Ban `servermail-sogo`) y **Borrar**.
 - **Copia automática en Enviados (SMTP/PHP)**: disponible por buzón dentro de **Perfil Pro** (*«Guardar copia automática en Enviados (SMTP/PHP)»*). Permite que los correos enviados desde esa dirección mediante PHP (`mail()`, PHPMailer, Laravel, WordPress), ERP, CRM o scripts SMTP se guarden automáticamente en la carpeta predeterminada **Enviados (`Sent`)** ya marcados como leídos (`\Seen`), sin disparar respuestas de vacaciones ni reenvíos y coexistiendo con reglas BCC.
   - *Aviso de duplicados*: si ese mismo buzón también se utiliza desde un cliente IMAP (Thunderbird, Outlook, Apple Mail, Roundcube, etc.), los correos enviados desde el cliente aparecerán duplicados en Enviados salvo que desactives la opción «Guardar copia en Enviados» en el propio cliente.
-- **Datos para clientes de correo (Thunderbird, Outlook, móvil)**:
+- **Aprendizaje automático Spam/Ham (`imapsieve`)**: Dovecot 2.3 y 2.4+ entrenan automáticamente Rspamd (`rspamc learn_spam` / `learn_ham`) al mover correos hacia o desde la carpeta `Junk`, con `mail_max_userip_connections = 50`.
+- **Datos para clientes de correo (Thunderbird, Outlook, Samsung Mail, iOS)**:
+  - **Exchange / ActiveSync (con SOGo activo)**: servidor `mail.<dominio>` · Puerto **`443`** · **`SSL/TLS`** · Usuario = email completo (`https://mail.<dominio>/Microsoft-Server-ActiveSync`).
   - **IMAP**: `mail.<dominio>` · Puerto **`993`** · **`SSL/TLS`** · Usuario = email completo.
   - **SMTP**: `mail.<dominio>` · Puerto **`587`** · **`STARTTLS`** (o **`465`** con **`SSL/TLS`**) · Usuario = email completo.
 
@@ -141,14 +143,18 @@ Pestaña **«Ajustes»** (organizada en barra lateral por categorías: *General,
 - **Recarga segura (`reload-or-restart`)** individual para `postfix`, `dovecot`, `rspamd`, `nginx` y `fail2ban` sin cortar conexiones activas.
 - **Parámetros globales**: editar `Hostname principal (PTR/myhostname)`, `IP pública IPv4 (SPF/RBL)` y cuota por defecto de nuevos buzones.
 - **Interfaz**: alternar entre **NOC Clásico** y **Estilo Portal**, **Modo Oscuro / Claro** e idioma (`idiomas/*.conf`).
-- **Seguridad**: contraseña de administrador, doble factor **2FA (TOTP)** y accesos rápidos a Fail2Ban y Escudo.
-- **Módulos opcionales (Fail2Ban, Logwatch y Netdata)**:
+- **Seguridad**: contraseña de administrador, doble factor **2FA (TOTP)**, **Relays SMTP autenticados por dominio** (`sender_dependent_relayhost_maps` + `smtp_sasl_password_maps` para Amazon SES, Brevo, Mailgun…), **Dovecot Master User** opcional (para migraciones con `imapsync`) y accesos rápidos a Fail2Ban y Escudo.
+- **Webmail (Roundcube, SOGo + Exchange ActiveSync, SnappyMail)**: al activar SOGo se instala y configura de serie `sogo-activesync`, proxy Nginx `/Microsoft-Server-ActiveSync` (`3600 s`), `PREFORK=15` (`/etc/default/sogo`), `OCSCacheFolderURL`, cron `expire-sessions` + `sogo-ealarms-notify` (por loopback SMTP con firma DKIM), cuentas auxiliares (`SOGoMailAuxiliaryUserAccountsEnabled = YES`), ruta `/principals` y opción de **aislar el directorio global de SOGo entre dominios**.
+- **Tráfico & Antispam (Política Global)**: además de Greylisting y Throttling, incluye **bloqueo configurable de adjuntos peligrosos** en Rspamd (`SERVERMAIL_BLOCKED_EXTENSIONS`) y **auto-limpieza periódica de `Trash` y `Junk`** (`doveadm expunge`).
+- **Módulos opcionales (Fail2Ban, Logwatch, Netdata, Unbound y ClamAV)**:
   - **Fail2Ban**: activar/desactivar o desinstalar, configurar `maxretry`, `findtime`, `bantime`, `ignoreip` y jails individuales.
   - **Logwatch**: informes diarios/semanales por correo (HTML o texto), vista previa en el panel y envío de prueba.
   - **Netdata (telemetría en tiempo real)**:
     - **Login y seguridad**: escucha estrictamente en `127.0.0.1:19999` (puerto cerrado al exterior). Al abrirlo desde *Ajustes → Módulos → Abrir Netdata ↗*, ServerMail valida tu sesión de administrador (+ 2FA) y emite una cookie `HttpOnly` firmada de 8 h para `/servermail/netdata/`. Sin sesión válida devuelve `401 Unauthorized` y al pulsar *Salir* en ServerMail se cierra automáticamente. Opcionalmente admite lista blanca de IPs/CIDR.
     - **Desactivar Netdata Cloud (100 % local)**: bloquea la conexión con `app.netdata.cloud` para que todas las métricas se queden 100 % dentro de tu servidor.
     - **Desactivar telemetría anónima y ML**: evita enviar estadísticas anónimas a Netdata y desactiva el motor de *Machine Learning* (detección de anomalías) para reducir el consumo de CPU y RAM.
+  - **Unbound (resolver DNS recursivo local)**: blindado en `127.0.0.1:53` para evitar bloqueos RBL/Spamhaus de DNS compartidos e integrado con Rspamd y el comprobador RBL.
+  - **ClamAV (antivirus de adjuntos integrado con Rspamd)**: escanea adjuntos en tiempo real (`reject` o `add_header`) con tamaño máximo configurable; recomendado solo en VPS con ≥ 2–4 GB de RAM.
 
 ---
 
@@ -163,6 +169,7 @@ Binario instalado en `/usr/local/bin/servermail`:
 | `servermail backup export --out backup.tar.gz [--no-maildir]` | Exporta BD MariaDB, claves DKIM, configuración, `/etc/letsencrypt` y (opcionalmente) `/var/vmail` con permisos `0600`. |
 | `servermail backup restore --in backup.tar.gz` | Restaura un backup completo en un servidor ServerMail. |
 | `servermail shield status \| unlock-panel \| allow-ip <IP> \| off` | Consulta o desbloquea de emergencia el escudo IP del panel y el firewall de puertos `nftables`. |
+| `servermail auth reset-2fa <cuenta>` | Desactiva de emergencia el 2FA (TOTP) de un administrador o buzón (ServerMail + SOGo en MariaDB y reinicio de `memcached`). |
 | `servermail version` | Muestra la versión instalada del CLI. |
 
 Consulta los procedimientos paso a paso (Hetzner Primary IP, Floating IP, cambio de proveedor/IP) en [docs/MIGRACION.md](./MIGRACION.md).
