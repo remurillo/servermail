@@ -203,3 +203,58 @@ func TestUpdateDovecotDefaultCert(t *testing.T) {
 		t.Fatalf("unexpected dovecot 2.3 output:\n%s", string(out23))
 	}
 }
+
+func TestNginxHTTP2DetectionAndRender(t *testing.T) {
+	cases := []struct {
+		out  string
+		want bool
+	}{
+		{"nginx version: nginx/1.22.1", false},              // Debian 12 Bookworm
+		{"nginx version: nginx/1.24.0 (Ubuntu)", false},     // Ubuntu 24.04 Noble
+		{"nginx version: nginx/1.25.0", false},              // Pre-directive
+		{"nginx version: nginx/1.25.1", true},               // First release with http2 on;
+		{"nginx version: nginx/1.26.3", true},               // Debian 13 Trixie
+		{"nginx version: nginx/1.28.0", true},               // Fedora / future
+		{"nginx version: nginx/2.0.0", true},                // Future major
+		{"", false},                                         // Unknown fallback
+	}
+	for _, tc := range cases {
+		if got := ParseNginxSupportsHTTP2Directive(tc.out); got != tc.want {
+			t.Fatalf("ParseNginxSupportsHTTP2Directive(%q) = %v, want %v", tc.out, got, tc.want)
+		}
+	}
+	if !strings.Contains(RenderNginxSSLListen(true), "http2 on;") {
+		t.Fatalf("expected modern http2 directive, got %q", RenderNginxSSLListen(true))
+	}
+	if !strings.Contains(RenderNginxSSLListen(false), "listen 443 ssl http2;") {
+		t.Fatalf("expected legacy http2 directive, got %q", RenderNginxSSLListen(false))
+	}
+}
+
+func TestSelectPostfixMapType(t *testing.T) {
+	// Debian 12/13 sin postfix-lmdb -> hash
+	if got := SelectPostfixMapType("btree\nhash\nmysql\nproxy\nregexp\n", "hash", ""); got != "hash" {
+		t.Fatalf("expected hash on debian without lmdb, got %s", got)
+	}
+	// Fedora/RHEL sin Berkeley DB (solo lmdb) -> migra incluso si antes ponía hash:
+	if got := SelectPostfixMapType("cidr\nlmdb\nmysql\nproxy\nregexp\n", "lmdb", "hash:/etc/postfix/vmail_ssl.map"); got != "lmdb" {
+		t.Fatalf("expected lmdb when hash unsupported, got %s", got)
+	}
+	// Sistema con ambos soportados respeta configuración existente hash:
+	if got := SelectPostfixMapType("hash\nlmdb\nmysql\n", "lmdb", "hash:/etc/postfix/vmail_ssl.map"); got != "hash" {
+		t.Fatalf("expected existing hash to be preserved when supported, got %s", got)
+	}
+	// Instalación nueva en sistema con default_database_type=lmdb -> lmdb
+	if got := SelectPostfixMapType("hash\nlmdb\nmysql\n", "lmdb", ""); got != "lmdb" {
+		t.Fatalf("expected lmdb when default_database_type=lmdb, got %s", got)
+	}
+	if got := PostfixMapSpec("lmdb", "/etc/postfix/vmail_ssl.map"); got != "lmdb:/etc/postfix/vmail_ssl.map" {
+		t.Fatalf("unexpected PostfixMapSpec: %s", got)
+	}
+	if got := PostfixMapArtifactPath("lmdb", "/etc/postfix/sasl_passwd"); got != "/etc/postfix/sasl_passwd.lmdb" {
+		t.Fatalf("unexpected PostfixMapArtifactPath lmdb: %s", got)
+	}
+	if got := PostfixMapArtifactPath("hash", "/etc/postfix/sasl_passwd"); got != "/etc/postfix/sasl_passwd.db" {
+		t.Fatalf("unexpected PostfixMapArtifactPath hash: %s", got)
+	}
+}

@@ -10,13 +10,17 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
 	"servermail.es/servermail/internal/distro"
 )
 
-var domainRe = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$`)
+var (
+	domainRe       = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$`)
+	nginxVersionRe = regexp.MustCompile(`nginx/(\d+)\.(\d+)\.(\d+)`)
+)
 
 // ValidateHostname valida estrictamente un nombre de dominio/hostname para evitar inyecciones en rutas o ficheros.
 func ValidateHostname(h string) error {
@@ -310,6 +314,105 @@ func DovecotDefaultCertPointsTo(p Paths, mailHostname string) bool {
 	return false
 }
 
+// SelectPostfixMapType elige el tipo de mapa local de Postfix ("hash" o "lmdb")
+// respetando la configuración actual si sigue soportada y evitando fallos en distros
+// que retiran Berkeley DB (hash) en favor de LMDB (Fedora/RHEL y futuras Debian/Ubuntu).
+func SelectPostfixMapType(supportedTypesOutput, defaultDBType, currentParamValue string) string {
+	supported := make(map[string]bool)
+	for _, line := range strings.Split(supportedTypesOutput, "\n") {
+		if t := strings.ToLower(strings.TrimSpace(line)); t != "" {
+			supported[t] = true
+		}
+	}
+	cur := strings.ToLower(strings.TrimSpace(currentParamValue))
+	if strings.HasPrefix(cur, "lmdb:") && (len(supported) == 0 || supported["lmdb"]) {
+		return "lmdb"
+	}
+	if strings.HasPrefix(cur, "hash:") && (len(supported) == 0 || supported["hash"]) {
+		return "hash"
+	}
+	def := strings.ToLower(strings.TrimSpace(defaultDBType))
+	if (def == "lmdb" || def == "hash") && (len(supported) == 0 || supported[def]) {
+		return def
+	}
+	if supported["lmdb"] && !supported["hash"] {
+		return "lmdb"
+	}
+	if supported["hash"] {
+		return "hash"
+	}
+	if supported["lmdb"] {
+		return "lmdb"
+	}
+	return "hash"
+}
+
+// DetectPostfixMapType consulta postconf en el host actual para elegir "hash" o "lmdb".
+func DetectPostfixMapType(paramName string) string {
+	supportedOut, _ := exec.Command("postconf", "-m").Output()
+	defOut, _ := exec.Command("postconf", "-h", "default_database_type").Output()
+	var curOut []byte
+	if strings.TrimSpace(paramName) != "" {
+		curOut, _ = exec.Command("postconf", "-h", paramName).Output()
+	}
+	return SelectPostfixMapType(string(supportedOut), string(defOut), string(curOut))
+}
+
+// PostfixMapSpec devuelve la especificación "<tipo>:<ruta>" para postmap y postconf.
+func PostfixMapSpec(mapType, path string) string {
+	t := strings.ToLower(strings.TrimSpace(mapType))
+	if t != "lmdb" && t != "hash" {
+		t = "hash"
+	}
+	return t + ":" + path
+}
+
+// PostfixMapArtifactPath devuelve la ruta del fichero compilado generado por postmap (.db o .lmdb).
+func PostfixMapArtifactPath(mapType, path string) string {
+	if strings.ToLower(strings.TrimSpace(mapType)) == "lmdb" {
+		return path + ".lmdb"
+	}
+	return path + ".db"
+}
+
+// ParseNginxSupportsHTTP2Directive devuelve true si la versión de Nginx es >= 1.25.1,
+// donde "listen 443 ssl http2;" está deprecado en favor de "listen 443 ssl; http2 on;".
+func ParseNginxSupportsHTTP2Directive(versionOutput string) bool {
+	m := nginxVersionRe.FindStringSubmatch(versionOutput)
+	if len(m) != 4 {
+		return false
+	}
+	maj, err1 := strconv.Atoi(m[1])
+	min, err2 := strconv.Atoi(m[2])
+	pat, err3 := strconv.Atoi(m[3])
+	if err1 != nil || err2 != nil || err3 != nil {
+		return false
+	}
+	if maj != 1 {
+		return maj > 1
+	}
+	if min != 25 {
+		return min > 25
+	}
+	return pat >= 1
+}
+
+func nginxSupportsHTTP2Directive() bool {
+	out, err := exec.Command("nginx", "-v").CombinedOutput()
+	if err != nil && len(out) == 0 {
+		return false
+	}
+	return ParseNginxSupportsHTTP2Directive(string(out))
+}
+
+// RenderNginxSSLListen devuelve el bloque listen 443 adaptado a Nginx < 1.25.1 o >= 1.25.1.
+func RenderNginxSSLListen(modernHTTP2 bool) string {
+	if modernHTTP2 {
+		return "    listen 443 ssl;\n    http2 on;"
+	}
+	return "    listen 443 ssl http2;"
+}
+
 // RebuildPostfixSNIMap regenera /etc/postfix/vmail_ssl.map de forma idempotente
 // leyendo todos los ficheros presentes en DovecotSNIDir (o las entradas dadas).
 func RebuildPostfixSNIMap(p Paths, mailHostnames []string) error {
@@ -397,9 +500,10 @@ func WriteNginxDomainVhostWithWebmail(p Paths, domainName, mailHostname string, 
 
 	var content string
 	if hasSSL {
+		sslListen := RenderNginxSSLListen(nginxSupportsHTTP2Directive())
 		content = fmt.Sprintf(`# Gestionado automáticamente por ServerMail (%s)
 server {
-    listen 443 ssl http2;
+%s
     server_name %s autoconfig.%s autodiscover.%s;
 
     ssl_certificate %s;
@@ -459,7 +563,7 @@ server {
         return 301 https://$host$request_uri;
     }
 }
-`, domainName, mailHostname, domainName, domainName, fullchain, privkey, webmailInclude, mailHostname, domainName, domainName)
+`, domainName, sslListen, mailHostname, domainName, domainName, fullchain, privkey, webmailInclude, mailHostname, domainName, domainName)
 	} else {
 		content = fmt.Sprintf(`# Gestionado automáticamente por ServerMail (%s - pendiente SSL)
 server {

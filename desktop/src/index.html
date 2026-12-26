@@ -1178,8 +1178,10 @@
               <div id="health-upd-body" style="font-size:12px;color:var(--muted);line-height:1.5">Comprobando actualizaciones…</div>
               <div id="health-upd-actions" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
                 <button id="btn-apply-updates" class="btn sm hidden">Aplicar actualizaciones del sistema</button>
+                <button id="btn-check-stack-config" class="btn secondary sm">Validar configs</button>
                 <button id="btn-system-reboot" class="btn secondary sm hidden">Reiniciar servidor</button>
               </div>
+              <div id="health-config-checks" class="hidden" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;font-size:11px"></div>
               <pre id="health-upd-output" class="logs-box mono hidden" style="max-height:160px"></pre>
             </div>
           </div>
@@ -8921,6 +8923,13 @@
         }
 
         let updHtml = `<div>Paquetes pendientes: <strong style="color:var(--text)">${updTotal}</strong> (seguridad: <strong style="color:${updSec > 0 ? 'var(--red)' : 'var(--green)'}">${updSec}</strong>) · <code class="mono">${unattTool}</code>: <strong>${unattLabel}</strong></div>`;
+        if (m.stack_versions && m.stack_versions.length) {
+          const verChips = m.stack_versions.map(v => `${escapeHtml(v.name)} ${escapeHtml(v.version)}`).join(' · ');
+          updHtml += `<div style="margin-top:4px;font-size:11px;color:var(--muted)">Stack: <span class="mono" style="color:var(--text)">${verChips}</span></div>`;
+        }
+        if (m.critical_updates && m.critical_updates.length) {
+          updHtml += `<div style="color:var(--amber);font-weight:700;margin-top:4px;font-size:11px">⚠ Actualización de servicios de correo: <span class="mono">${escapeHtml(m.critical_updates.join(', '))}</span></div>`;
+        }
         if (m.reboot_required) {
           updHtml += `<div style="color:var(--amber);font-weight:700;margin-top:4px">⚠ El servidor requiere reiniciar tras actualizaciones recientes del kernel/librerías.</div>`;
         }
@@ -8992,7 +9001,14 @@
         const res = await api('/api/v1/system/updates/apply', { method: 'POST' });
         outBox.textContent = res.output || 'Actualización completada.';
         outBox.classList.remove('hidden');
-        setBanner('overview-banner', 'ok', '✓ Actualizaciones aplicadas correctamente.');
+        if (Array.isArray(res.config_checks) && res.config_checks.length) {
+          renderStackConfigChecks(res.config_checks);
+        }
+        if (res.config_ok === false) {
+          setBanner('overview-banner', 'err', '⚠ Actualizaciones aplicadas, pero falló la validación de configuración de algún servicio. Revisa la salida.');
+        } else {
+          setBanner('overview-banner', 'ok', '✓ Actualizaciones aplicadas y configuraciones validadas correctamente.');
+        }
         await loadDashboard();
       } catch (e) {
         setBanner('overview-banner', 'err', 'Error aplicando actualizaciones: ' + e.message);
@@ -9000,6 +9016,49 @@
         btn.disabled = false;
         const t = document.getElementById('health-upd-title')?.textContent || '';
         btn.textContent = t.includes('DNF') ? 'Aplicar actualizaciones (dnf upgrade)' : 'Aplicar actualizaciones (apt upgrade)';
+      }
+    });
+
+    function renderStackConfigChecks(checks) {
+      const box = document.getElementById('health-config-checks');
+      if (!box) return;
+      if (!Array.isArray(checks) || !checks.length) {
+        box.classList.add('hidden');
+        box.innerHTML = '';
+        return;
+      }
+      box.innerHTML = checks.map(c => {
+        const cls = c.ok ? 'badge ok' : 'badge err';
+        const icon = c.ok ? '✓' : '✗';
+        const title = c.detail ? ` title="${escapeHtml(c.detail)}"` : '';
+        return `<span class="${cls}"${title}>${icon} ${escapeHtml(c.service)}</span>`;
+      }).join('');
+      box.classList.remove('hidden');
+    }
+
+    document.getElementById('btn-check-stack-config')?.addEventListener('click', async () => {
+      const btn = document.getElementById('btn-check-stack-config');
+      const outBox = document.getElementById('health-upd-output');
+      btn.disabled = true;
+      btn.innerHTML = '<span class="spinner"></span> Validando…';
+      try {
+        const res = await api('/api/v1/system/config-check');
+        renderStackConfigChecks(res.checks || []);
+        const lines = (res.checks || []).map(c => `[${c.ok ? 'OK' : 'ERROR'}] ${c.service}: ${c.detail || ''}`);
+        if (lines.length) {
+          outBox.textContent = lines.join('\n');
+          outBox.classList.remove('hidden');
+        }
+        if (res.all_ok) {
+          setBanner('overview-banner', 'ok', '✓ Validación de sintaxis correcta en todos los servicios del stack.');
+        } else {
+          setBanner('overview-banner', 'err', '⚠ Se detectaron errores de configuración en uno o más servicios. Revisa el detalle.');
+        }
+      } catch (e) {
+        setBanner('overview-banner', 'err', 'Error validando configuraciones: ' + e.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Validar configs';
       }
     });
 

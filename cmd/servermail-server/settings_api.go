@@ -3,12 +3,14 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"strings"
 	"time"
 
 	"servermail.es/servermail/internal/agentproto"
+	"servermail.es/servermail/internal/alerts"
 	"servermail.es/servermail/internal/auth"
 	"servermail.es/servermail/internal/config"
 	"servermail.es/servermail/internal/domain"
@@ -163,6 +165,21 @@ func (a *serverApp) handleSystemMetrics(w http.ResponseWriter, r *http.Request, 
 	writeJSON(w, http.StatusOK, map[string]any{"metrics": m})
 }
 
+func (a *serverApp) handleSystemConfigCheck(w http.ResponseWriter, r *http.Request, _ *auth.Claims) {
+	if r.Method != http.MethodGet && r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	var res agentproto.SystemConfigCheckResult
+	if err := a.agentClient.Call(ctx, agentproto.ActionSystemConfigCheck, nil, &res); err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
 func (a *serverApp) handleSystemUpdatesApply(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -175,7 +192,45 @@ func (a *serverApp) handleSystemUpdatesApply(w http.ResponseWriter, r *http.Requ
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 		return
 	}
-	a.recordAudit(r.Context(), r, claims.Sub, "system.updates_apply", a.cfg.ServerHostname, map[string]bool{"ok": res.OK})
+	a.recordAudit(r.Context(), r, claims.Sub, "system.updates_apply", a.cfg.ServerHostname, map[string]any{
+		"ok":        res.OK,
+		"config_ok": res.ConfigOK,
+	})
+	if res.OK && !res.ConfigOK && len(res.ConfigChecks) > 0 && a.db != nil {
+		go func(checks []syshealth.ConfigCheckResult) {
+			alertCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			cfg := a.loadAlertsConfig(alertCtx)
+			if !cfg.Enabled {
+				return
+			}
+			var failed []string
+			for _, c := range checks {
+				if !c.OK {
+					failed = append(failed, fmt.Sprintf("%s (%s)", c.Service, c.Detail))
+				}
+			}
+			if len(failed) == 0 {
+				return
+			}
+			host := a.cfg.ServerHostname
+			if host == "" {
+				host = "servermail"
+			}
+			ev := alerts.Event{
+				Key:       "updates:config_check_failed",
+				Severity:  "critical",
+				Title:     "Error de configuración tras actualizar paquetes",
+				Message:   "Tras aplicar actualizaciones del sistema, falló la validación de configuración en: " + strings.Join(failed, "; "),
+				Hostname:  host,
+				Timestamp: time.Now().UTC(),
+			}
+			disp := alerts.NewDispatcher()
+			if sendRes := disp.Send(alertCtx, cfg, ev); len(sendRes) > 0 {
+				a.recordAlertHistory(alertCtx, alerts.HistoryEntry{Event: ev, Results: sendRes})
+			}
+		}(res.ConfigChecks)
+	}
 	writeJSON(w, http.StatusOK, res)
 }
 

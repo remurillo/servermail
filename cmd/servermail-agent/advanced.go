@@ -22,6 +22,7 @@ import (
 	"servermail.es/servermail/internal/quarantine"
 	"servermail.es/servermail/internal/rspamdpolicy"
 	"servermail.es/servermail/internal/sysconfig"
+	"servermail.es/servermail/internal/syshealth"
 	"servermail.es/servermail/internal/webmail"
 )
 
@@ -839,8 +840,10 @@ func syncPostfixAuthRelays(ctx context.Context, p agentproto.PostfixSyncRelaysPa
 	if len(p.Rules) == 0 {
 		_ = os.Remove(relayMapPath)
 		_ = os.Remove(relayMapPath + ".db")
+		_ = os.Remove(relayMapPath + ".lmdb")
 		_ = os.Remove(saslMapPath)
 		_ = os.Remove(saslMapPath + ".db")
+		_ = os.Remove(saslMapPath + ".lmdb")
 		_ = runCmd(ctx, 10*time.Second, "postconf", "-e",
 			"sender_dependent_relayhost_maps=",
 			"smtp_sasl_auth_enable=no",
@@ -875,29 +878,33 @@ func syncPostfixAuthRelays(ctx context.Context, p agentproto.PostfixSyncRelaysPa
 		}
 	}
 
+	mapType := sysconfig.DetectPostfixMapType("sender_dependent_relayhost_maps")
+	relaySpec := sysconfig.PostfixMapSpec(mapType, relayMapPath)
+	saslSpec := sysconfig.PostfixMapSpec(mapType, saslMapPath)
+
 	if err := os.WriteFile(relayMapPath, []byte(relaySB.String()), 0o644); err != nil {
 		return fmt.Errorf("write %s: %w", relayMapPath, err)
 	}
-	if err := runCmd(ctx, 10*time.Second, "postmap", relayMapPath); err != nil {
-		return fmt.Errorf("postmap %s: %w", relayMapPath, err)
+	if err := runCmd(ctx, 10*time.Second, "postmap", relaySpec); err != nil {
+		return fmt.Errorf("postmap %s: %w", relaySpec, err)
 	}
 	if err := os.WriteFile(saslMapPath, []byte(saslSB.String()), 0o600); err != nil {
 		return fmt.Errorf("write %s: %w", saslMapPath, err)
 	}
-	if err := runCmd(ctx, 10*time.Second, "postmap", saslMapPath); err != nil {
-		return fmt.Errorf("postmap %s: %w", saslMapPath, err)
+	if err := runCmd(ctx, 10*time.Second, "postmap", saslSpec); err != nil {
+		return fmt.Errorf("postmap %s: %w", saslSpec, err)
 	}
-	_ = os.Chmod(saslMapPath+".db", 0o600)
+	_ = os.Chmod(sysconfig.PostfixMapArtifactPath(mapType, saslMapPath), 0o600)
 
 	args := []string{
 		"-e",
-		"sender_dependent_relayhost_maps=hash:" + relayMapPath,
+		"sender_dependent_relayhost_maps=" + relaySpec,
 		"smtp_tls_security_level=may",
 	}
 	if hasAuth {
 		args = append(args,
 			"smtp_sasl_auth_enable=yes",
-			"smtp_sasl_password_maps=hash:"+saslMapPath,
+			"smtp_sasl_password_maps="+saslSpec,
 			"smtp_sasl_security_options=noanonymous",
 			"smtp_sender_dependent_authentication=yes",
 		)
@@ -1195,5 +1202,29 @@ func applySystemUpdates(ctx context.Context) (agentproto.SystemUpdatesApplyResul
 	if err != nil {
 		return agentproto.SystemUpdatesApplyResult{OK: false, Output: text}, fmt.Errorf("%s upgrade failed: %v", pm, err)
 	}
-	return agentproto.SystemUpdatesApplyResult{OK: true, Output: text}, nil
+
+	// Validación automática post-actualización: detecta al instante si una nueva versión
+	// de Postfix, Dovecot, Rspamd o Nginx rompió la sintaxis de configuración.
+	syshealth.InvalidateStackVersionsCache()
+	checks, allOK := syshealth.RunStackConfigChecks(ctx)
+	vers := syshealth.CollectStackVersionsFresh(ctx)
+	if len(checks) > 0 {
+		var sb strings.Builder
+		sb.WriteString("\n\n--- Validación de configuración post-actualización ---\n")
+		for _, c := range checks {
+			status := "OK"
+			if !c.OK {
+				status = "ERROR"
+			}
+			fmt.Fprintf(&sb, "[%s] %s: %s\n", status, c.Service, c.Detail)
+		}
+		text += sb.String()
+	}
+	return agentproto.SystemUpdatesApplyResult{
+		OK:            true,
+		Output:        text,
+		ConfigOK:      allOK,
+		ConfigChecks:  checks,
+		StackVersions: vers,
+	}, nil
 }

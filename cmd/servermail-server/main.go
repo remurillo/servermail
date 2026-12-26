@@ -146,6 +146,7 @@ func main() {
 	mux.HandleFunc("/api/v1/system/services/reload", app.requireGlobalAdmin(app.handleServiceReload))
 	mux.HandleFunc("/api/v1/system/services/restart", app.requireGlobalAdmin(app.handleServiceRestart))
 	mux.HandleFunc("/api/v1/system/metrics", app.requireAdmin(app.handleSystemMetrics))
+	mux.HandleFunc("/api/v1/system/config-check", app.requireAdmin(app.handleSystemConfigCheck))
 	mux.HandleFunc("/api/v1/system/updates/apply", app.requireGlobalAdmin(app.handleSystemUpdatesApply))
 	mux.HandleFunc("/api/v1/system/reboot", app.requireGlobalAdmin(app.handleSystemReboot))
 	mux.HandleFunc("/api/v1/alerts", app.requireGlobalAdmin(app.handleAlerts))

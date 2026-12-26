@@ -5,11 +5,26 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
+
+// StackServiceVersion registra la versión instalada de un componente del stack de correo.
+type StackServiceVersion struct {
+	Name    string `json:"name"`
+	Version string `json:"version"`
+}
+
+// ConfigCheckResult registra el resultado de validar la sintaxis de configuración de un servicio.
+type ConfigCheckResult struct {
+	Service string `json:"service"`
+	OK      bool   `json:"ok"`
+	Detail  string `json:"detail,omitempty"`
+}
 
 // DiskUsage representa el uso de un punto de montaje (df -hP).
 type DiskUsage struct {
@@ -44,11 +59,13 @@ type SystemMetrics struct {
 	SwapUsedPercent    float64     `json:"swap_used_percent"`
 	Disks              []DiskUsage `json:"disks"`
 	PackageManager     string      `json:"package_manager,omitempty"` // apt | dnf
-	UpdatesAvailable   int         `json:"updates_available"`
-	SecurityUpdates    int         `json:"security_updates"`
-	SamplePackages     []string    `json:"sample_packages"`
-	RebootRequired     bool        `json:"reboot_required"`
-	UnattendedUpgrades string      `json:"unattended_upgrades"` // active | inactive | not_installed
+	UpdatesAvailable   int                   `json:"updates_available"`
+	SecurityUpdates    int                   `json:"security_updates"`
+	SamplePackages     []string              `json:"sample_packages"`
+	CriticalUpdates    []string              `json:"critical_updates,omitempty"`
+	StackVersions      []StackServiceVersion `json:"stack_versions,omitempty"`
+	RebootRequired     bool                  `json:"reboot_required"`
+	UnattendedUpgrades string                `json:"unattended_upgrades"` // active | inactive | not_installed
 }
 
 // Collect inspecciona el host Linux local y devuelve las métricas completas en ~250ms.
@@ -96,7 +113,8 @@ func Collect(ctx context.Context) SystemMetrics {
 	} else if _, err := exec.LookPath("dnf"); err == nil {
 		m.PackageManager = "dnf"
 	}
-	m.UpdatesAvailable, m.SecurityUpdates, m.SamplePackages = inspectUpdates(ctx)
+	m.UpdatesAvailable, m.SecurityUpdates, m.SamplePackages, m.CriticalUpdates = inspectUpdates(ctx)
+	m.StackVersions = CollectStackVersions(ctx)
 	return m
 }
 
@@ -325,42 +343,49 @@ func inspectUnattendedUpgrades(ctx context.Context) string {
 	return "not_installed"
 }
 
-func inspectUpdates(ctx context.Context) (total int, security int, sample []string) {
+func inspectUpdates(ctx context.Context) (total int, security int, sample []string, critical []string) {
 	if _, err := exec.LookPath("apt"); err == nil {
 		return inspectAptUpdates(ctx)
 	}
 	if _, err := exec.LookPath("dnf"); err == nil {
 		return inspectDNFUpdates(ctx)
 	}
-	return 0, 0, []string{}
+	return 0, 0, []string{}, []string{}
 }
 
-func inspectAptUpdates(ctx context.Context) (total int, security int, sample []string) {
+func inspectAptUpdates(ctx context.Context) (total int, security int, sample []string, critical []string) {
 	out, err := runShortCmd(ctx, 6*time.Second, "apt", "list", "--upgradable")
 	if err != nil {
-		return 0, 0, []string{}
+		return 0, 0, []string{}, []string{}
 	}
-	return ParseAptUpgradable(out)
+	return parseAptUpgradableFull(out)
 }
 
-func inspectDNFUpdates(ctx context.Context) (total int, security int, sample []string) {
+func inspectDNFUpdates(ctx context.Context) (total int, security int, sample []string, critical []string) {
 	// dnf check-update devuelve exit code 100 cuando hay actualizaciones disponibles (no es un error real)
 	cctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
 	out, _ := exec.CommandContext(cctx, "dnf", "check-update", "-q", "--cacheonly").CombinedOutput()
-	total, _, sample = ParseDNFCheckUpdate(string(out))
+	total, _, sample, critical = parseDNFCheckUpdateFull(string(out))
 	if total > 0 {
 		sctx, scancel := context.WithTimeout(ctx, 8*time.Second)
 		defer scancel()
 		secOut, _ := exec.CommandContext(sctx, "dnf", "check-update", "--security", "-q", "--cacheonly").CombinedOutput()
 		security, _, _ = ParseDNFCheckUpdate(string(secOut))
 	}
-	return total, security, sample
+	return total, security, sample, critical
 }
 
 // ParseDNFCheckUpdate analiza la salida de "dnf check-update -q" (compatible con dnf4 y dnf5 en Fedora 45).
 func ParseDNFCheckUpdate(out string) (total int, security int, sample []string) {
+	total, security, sample, _ = parseDNFCheckUpdateFull(out)
+	return total, security, sample
+}
+
+func parseDNFCheckUpdateFull(out string) (total int, security int, sample []string, critical []string) {
 	sample = []string{}
+	critical = []string{}
+	seenCrit := make(map[string]bool)
 	for _, line := range strings.Split(out, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "Last metadata") || strings.HasPrefix(line, "Updating") || strings.HasPrefix(line, "Obsoleting") || strings.HasPrefix(line, "Security:") {
@@ -375,17 +400,28 @@ func ParseDNFCheckUpdate(out string) (total int, security int, sample []string) 
 			continue
 		}
 		total++
+		pkg := strings.SplitN(f[0], ".", 2)[0]
 		if len(sample) < 15 {
-			pkg := strings.SplitN(f[0], ".", 2)[0]
 			sample = append(sample, pkg)
 		}
+		if IsMailStackPackage(pkg) && !seenCrit[pkg] {
+			seenCrit[pkg] = true
+			critical = append(critical, pkg)
+		}
 	}
-	return total, security, sample
+	return total, security, sample, critical
 }
 
 // ParseAptUpgradable analiza la salida de "apt list --upgradable".
 func ParseAptUpgradable(out string) (total int, security int, sample []string) {
+	total, security, sample, _ = parseAptUpgradableFull(out)
+	return total, security, sample
+}
+
+func parseAptUpgradableFull(out string) (total int, security int, sample []string, critical []string) {
 	sample = []string{}
+	critical = []string{}
+	seenCrit := make(map[string]bool)
 	for _, line := range strings.Split(out, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "Listing") || strings.HasPrefix(line, "Listando") || strings.HasPrefix(line, "WARNING") {
@@ -398,12 +434,296 @@ func ParseAptUpgradable(out string) (total int, security int, sample []string) {
 		if strings.Contains(strings.ToLower(line), "security") {
 			security++
 		}
+		pkg := strings.SplitN(line, "/", 2)[0]
 		if len(sample) < 15 {
-			pkg := strings.SplitN(line, "/", 2)[0]
 			sample = append(sample, pkg)
 		}
+		if IsMailStackPackage(pkg) && !seenCrit[pkg] {
+			seenCrit[pkg] = true
+			critical = append(critical, pkg)
+		}
 	}
-	return total, security, sample
+	return total, security, sample, critical
+}
+
+var mailStackPkgPrefixes = []string{
+	"postfix",
+	"dovecot",
+	"rspamd",
+	"nginx",
+	"mariadb",
+	"mysql",
+	"sogo",
+	"sope",
+	"roundcube",
+	"fail2ban",
+	"redis",
+	"valkey",
+	"certbot",
+	"clamav",
+	"unbound",
+}
+
+// IsMailStackPackage devuelve true si el paquete pertenece a los servicios gestionados por ServerMail.
+func IsMailStackPackage(pkg string) bool {
+	p := strings.ToLower(strings.TrimSpace(pkg))
+	if p == "" {
+		return false
+	}
+	for _, pref := range mailStackPkgPrefixes {
+		if p == pref || strings.HasPrefix(p, pref+"-") || strings.HasPrefix(p, pref+".") || strings.HasPrefix(p, "python3-"+pref) {
+			return true
+		}
+	}
+	return false
+}
+
+var (
+	reNginxVer   = regexp.MustCompile(`nginx/([0-9]+\.[0-9]+\.[0-9]+)`)
+	reMariaDBVer = regexp.MustCompile(`(?:from\s+|Ver\s+[0-9.]+\s+Distrib\s+)([0-9]+\.[0-9]+\.[0-9]+)`)
+	reGenericVer = regexp.MustCompile(`([0-9]+\.[0-9]+(?:\.[0-9]+)?)`)
+
+	stackVersMu        sync.Mutex
+	stackVersCache     []StackServiceVersion
+	stackVersCacheTime time.Time
+)
+
+// InvalidateStackVersionsCache fuerza la relectura de versiones instaladas tras aplicar actualizaciones.
+func InvalidateStackVersionsCache() {
+	stackVersMu.Lock()
+	stackVersCache = nil
+	stackVersCacheTime = time.Time{}
+	stackVersMu.Unlock()
+}
+
+// CollectStackVersions devuelve las versiones instaladas del stack (cacheado 60s para polling ligero).
+func CollectStackVersions(ctx context.Context) []StackServiceVersion {
+	stackVersMu.Lock()
+	if len(stackVersCache) > 0 && time.Since(stackVersCacheTime) < 60*time.Second {
+		cp := make([]StackServiceVersion, len(stackVersCache))
+		copy(cp, stackVersCache)
+		stackVersMu.Unlock()
+		return cp
+	}
+	stackVersMu.Unlock()
+
+	vers := CollectStackVersionsFresh(ctx)
+	stackVersMu.Lock()
+	stackVersCache = vers
+	stackVersCacheTime = time.Now()
+	stackVersMu.Unlock()
+	cp := make([]StackServiceVersion, len(vers))
+	copy(cp, vers)
+	return cp
+}
+
+// CollectStackVersionsFresh inspecciona las versiones instaladas de los servicios del stack sin caché.
+func CollectStackVersionsFresh(ctx context.Context) []StackServiceVersion {
+	vers := []StackServiceVersion{}
+	if _, err := exec.LookPath("postconf"); err == nil {
+		if out, err := runShortCmd(ctx, 2*time.Second, "postconf", "-h", "mail_version"); err == nil {
+			if v := strings.TrimSpace(out); v != "" {
+				vers = append(vers, StackServiceVersion{Name: "Postfix", Version: v})
+			}
+		}
+	}
+	if _, err := exec.LookPath("dovecot"); err == nil {
+		if out, err := runShortCmd(ctx, 2*time.Second, "dovecot", "--version"); err == nil {
+			if v := ParseDovecotVersion(out); v != "" {
+				vers = append(vers, StackServiceVersion{Name: "Dovecot", Version: v})
+			}
+		}
+	}
+	if _, err := exec.LookPath("rspamd"); err == nil {
+		if out, err := runShortCmd(ctx, 2*time.Second, "rspamd", "--version"); err == nil {
+			if v := ParseRspamdVersion(out); v != "" {
+				vers = append(vers, StackServiceVersion{Name: "Rspamd", Version: v})
+			}
+		}
+	}
+	if _, err := exec.LookPath("nginx"); err == nil {
+		out, _ := runShortCmd(ctx, 2*time.Second, "nginx", "-v")
+		if v := ParseNginxVersion(out); v != "" {
+			vers = append(vers, StackServiceVersion{Name: "Nginx", Version: v})
+		}
+	}
+	if bin, err := exec.LookPath("mariadb"); err == nil {
+		if out, err := runShortCmd(ctx, 2*time.Second, bin, "--version"); err == nil {
+			if v := ParseMariaDBVersion(out); v != "" {
+				vers = append(vers, StackServiceVersion{Name: "MariaDB", Version: v})
+			}
+		}
+	} else if bin, err := exec.LookPath("mysql"); err == nil {
+		if out, err := runShortCmd(ctx, 2*time.Second, bin, "--version"); err == nil {
+			if v := ParseMariaDBVersion(out); v != "" {
+				vers = append(vers, StackServiceVersion{Name: "MariaDB", Version: v})
+			}
+		}
+	}
+	if _, err := exec.LookPath("fail2ban-client"); err == nil {
+		if out, err := runShortCmd(ctx, 2*time.Second, "fail2ban-client", "--version"); err == nil {
+			if v := ParseFail2BanVersion(out); v != "" {
+				vers = append(vers, StackServiceVersion{Name: "Fail2ban", Version: v})
+			}
+		}
+	}
+	if _, err := os.Stat("/usr/sbin/sogod"); err == nil {
+		var out string
+		var err error
+		if _, lp := exec.LookPath("dpkg-query"); lp == nil {
+			out, err = runShortCmd(ctx, 2*time.Second, "dpkg-query", "-W", "-f=${Version}", "sogo")
+		} else if _, lp := exec.LookPath("rpm"); lp == nil {
+			out, err = runShortCmd(ctx, 2*time.Second, "rpm", "-q", "--qf", "%{VERSION}", "sogo")
+		}
+		if err == nil {
+			if v := strings.TrimSpace(out); v != "" && !strings.Contains(v, "not installed") {
+				vers = append(vers, StackServiceVersion{Name: "SOGo", Version: v})
+			}
+		}
+	}
+	return vers
+}
+
+// ParseDovecotVersion extrae la versión de "dovecot --version" (ej. "2.4.1-4 (7d8c0e5759)").
+func ParseDovecotVersion(out string) string {
+	f := strings.Fields(strings.TrimSpace(out))
+	if len(f) == 0 {
+		return ""
+	}
+	return f[0]
+}
+
+// ParseRspamdVersion extrae la versión de "rspamd --version" (ej. "Rspamd daemon version 3.11.1").
+func ParseRspamdVersion(out string) string {
+	line := strings.TrimSpace(strings.SplitN(out, "\n", 2)[0])
+	if m := reGenericVer.FindStringSubmatch(line); len(m) == 2 {
+		return m[1]
+	}
+	return ""
+}
+
+// ParseNginxVersion extrae la versión de "nginx -v" (ej. "nginx version: nginx/1.26.3").
+func ParseNginxVersion(out string) string {
+	if m := reNginxVer.FindStringSubmatch(out); len(m) == 2 {
+		return m[1]
+	}
+	return ""
+}
+
+// ParseMariaDBVersion extrae la versión de "mariadb --version" o "mysql --version".
+func ParseMariaDBVersion(out string) string {
+	if m := reMariaDBVer.FindStringSubmatch(out); len(m) == 2 {
+		return m[1]
+	}
+	if m := reGenericVer.FindStringSubmatch(out); len(m) == 2 {
+		return m[1]
+	}
+	return ""
+}
+
+// ParseFail2BanVersion extrae la versión de "fail2ban-client --version" (ej. "Fail2Ban v1.1.0").
+func ParseFail2BanVersion(out string) string {
+	line := strings.TrimSpace(strings.SplitN(out, "\n", 2)[0])
+	if m := reGenericVer.FindStringSubmatch(line); len(m) == 2 {
+		return m[1]
+	}
+	return ""
+}
+
+// RunStackConfigChecks valida la sintaxis de configuración de los servicios instalados
+// (postfix check, doveconf -n, rspamadm configtest, nginx -t).
+func RunStackConfigChecks(ctx context.Context) ([]ConfigCheckResult, bool) {
+	results := []ConfigCheckResult{}
+	allOK := true
+
+	add := func(svc string, ok bool, detail string) {
+		detail = strings.TrimSpace(detail)
+		if len(detail) > 300 {
+			detail = detail[:300] + "…"
+		}
+		if !ok {
+			allOK = false
+		}
+		results = append(results, ConfigCheckResult{
+			Service: svc,
+			OK:      ok,
+			Detail:  detail,
+		})
+	}
+
+	if _, err := exec.LookPath("postfix"); err == nil {
+		out, err := runShortCmd(ctx, 6*time.Second, "postfix", "check")
+		if err == nil {
+			detail := strings.TrimSpace(out)
+			if detail == "" {
+				detail = "OK"
+			}
+			add("postfix", true, detail)
+		} else {
+			add("postfix", false, firstNonEmpty(out, err.Error()))
+		}
+	}
+
+	if _, err := exec.LookPath("doveconf"); err == nil {
+		cctx, cancel := context.WithTimeout(ctx, 6*time.Second)
+		cmd := exec.CommandContext(cctx, "doveconf", "-n")
+		var stderr strings.Builder
+		cmd.Stderr = &stderr
+		err := cmd.Run()
+		cancel()
+		errText := strings.TrimSpace(stderr.String())
+		if err == nil {
+			detail := "OK"
+			if errText != "" {
+				detail = "OK (avisos: " + singleLine(errText) + ")"
+			}
+			add("dovecot", true, detail)
+		} else {
+			add("dovecot", false, firstNonEmpty(singleLine(errText), err.Error()))
+		}
+	}
+
+	if _, err := exec.LookPath("rspamadm"); err == nil {
+		out, err := runShortCmd(ctx, 8*time.Second, "rspamadm", "configtest")
+		if err == nil {
+			add("rspamd", true, firstNonEmpty(singleLine(out), "syntax OK"))
+		} else {
+			add("rspamd", false, firstNonEmpty(singleLine(out), err.Error()))
+		}
+	}
+
+	if _, err := exec.LookPath("nginx"); err == nil {
+		out, err := runShortCmd(ctx, 6*time.Second, "nginx", "-t")
+		if err == nil {
+			detail := "syntax OK"
+			if strings.Contains(strings.ToLower(out), "deprecated") {
+				detail = "OK (con aviso deprecated)"
+			}
+			add("nginx", true, detail)
+		} else {
+			add("nginx", false, firstNonEmpty(singleLine(out), err.Error()))
+		}
+	}
+
+	return results, allOK
+}
+
+func firstNonEmpty(a, b string) string {
+	if s := strings.TrimSpace(a); s != "" {
+		return s
+	}
+	return strings.TrimSpace(b)
+}
+
+func singleLine(s string) string {
+	lines := strings.Split(strings.TrimSpace(s), "\n")
+	var out []string
+	for _, l := range lines {
+		if t := strings.TrimSpace(l); t != "" {
+			out = append(out, t)
+		}
+	}
+	return strings.Join(out, " | ")
 }
 
 func runShortCmd(ctx context.Context, timeout time.Duration, name string, args ...string) (string, error) {

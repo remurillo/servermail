@@ -151,7 +151,18 @@ if [[ ! -f "${CFG_DIR}/.stack_configured" ]]; then
     chmod 0644 /etc/postfix/internal-sent-reject.regexp
   fi
   touch /etc/postfix/vmail_ssl.map
-  postmap -F /etc/postfix/vmail_ssl.map 2>/dev/null || true
+  PF_SNI_TYPE="hash"
+  if command -v postconf >/dev/null 2>&1; then
+    PF_MAP_TYPES="$(postconf -m 2>/dev/null || true)"
+    PF_DEFAULT_DB="$(postconf -h default_database_type 2>/dev/null || echo hash)"
+    if ! grep -qx "hash" <<< "${PF_MAP_TYPES}" && grep -qx "lmdb" <<< "${PF_MAP_TYPES}"; then
+      PF_SNI_TYPE="lmdb"
+    elif [[ "${PF_DEFAULT_DB}" == "lmdb" ]] && grep -qx "lmdb" <<< "${PF_MAP_TYPES}"; then
+      PF_SNI_TYPE="lmdb"
+    fi
+    postconf -e "tls_server_sni_maps=${PF_SNI_TYPE}:/etc/postfix/vmail_ssl.map" || true
+  fi
+  postmap -F "${PF_SNI_TYPE}:/etc/postfix/vmail_ssl.map" 2>/dev/null || true
 
   # Postfix master.cf: habilitar puertos 587 (submission STARTTLS) y 465 (smtps TLS)
   # Debian/Ubuntu usa chroot=y; Fedora/RHEL usa chroot=n
@@ -454,6 +465,14 @@ EOF
     chmod 0644 /etc/postfix/internal-sent-reject.regexp
   fi
   if command -v postconf >/dev/null 2>&1; then
+    # Si el sistema dejó de soportar Berkeley DB (hash) en Postfix, migrar automáticamente vmail_ssl.map a lmdb
+    PF_MAP_TYPES="$(postconf -m 2>/dev/null || true)"
+    CUR_SNI_MAP="$(postconf -h tls_server_sni_maps 2>/dev/null || true)"
+    if [[ "${CUR_SNI_MAP}" == hash:* ]] && ! grep -qx "hash" <<< "${PF_MAP_TYPES}" && grep -qx "lmdb" <<< "${PF_MAP_TYPES}"; then
+      NEW_SNI_MAP="lmdb:${CUR_SNI_MAP#hash:}"
+      postconf -e "tls_server_sni_maps=${NEW_SNI_MAP}" || true
+      [[ -f "${CUR_SNI_MAP#hash:}" ]] && postmap -F "${NEW_SNI_MAP}" 2>/dev/null || true
+    fi
     if ! postconf -n sender_bcc_maps 2>/dev/null | grep -q mysql-sender-bcc-maps; then
       postconf -e "sender_bcc_maps=proxy:mysql:/etc/postfix/sql/mysql-sender-bcc-maps.cf" || true
       postconf -e "recipient_bcc_maps=proxy:mysql:/etc/postfix/sql/mysql-recipient-bcc-maps.cf" || true

@@ -50,3 +50,41 @@ postfix.x86_64                2:3.10.1-1.fc45           updates
 		t.Fatalf("unexpected dnf parse: tot=%d pkgs=%v", dtot, dpkgs)
 	}
 }
+
+func TestStackVersionParsersAndCriticalPackages(t *testing.T) {
+	if got := ParseDovecotVersion("2.4.1-4 (7d8c0e5759)\n"); got != "2.4.1-4" {
+		t.Fatalf("ParseDovecotVersion: got %q", got)
+	}
+	if got := ParseRspamdVersion("Rspamd daemon version 3.11.1\n"); got != "3.11.1" {
+		t.Fatalf("ParseRspamdVersion: got %q", got)
+	}
+	if got := ParseNginxVersion("nginx version: nginx/1.26.3\n"); got != "1.26.3" {
+		t.Fatalf("ParseNginxVersion: got %q", got)
+	}
+	if got := ParseMariaDBVersion("mariadb from 11.8.2-MariaDB, client 15.2 for debian-linux-gnu"); got != "11.8.2" {
+		t.Fatalf("ParseMariaDBVersion (mariadb): got %q", got)
+	}
+	if got := ParseMariaDBVersion("mysql  Ver 15.1 Distrib 10.11.11-MariaDB, for debian-linux-gnu"); got != "10.11.11" {
+		t.Fatalf("ParseMariaDBVersion (mysql): got %q", got)
+	}
+	if got := ParseFail2BanVersion("Fail2Ban v1.1.0\n"); got != "1.1.0" {
+		t.Fatalf("ParseFail2BanVersion: got %q", got)
+	}
+
+	if !IsMailStackPackage("dovecot-core") || !IsMailStackPackage("postfix") || !IsMailStackPackage("rspamd") || !IsMailStackPackage("python3-certbot-nginx") {
+		t.Fatal("expected mail stack packages to be recognized as critical")
+	}
+	if IsMailStackPackage("curl") || IsMailStackPackage("vim") {
+		t.Fatal("did not expect non-mail packages to be flagged as critical")
+	}
+
+	aptRaw := `Listing...
+curl/stable 8.5.0 amd64 [upgradable from: 8.4.0]
+dovecot-core/stable-security 1:2.4.1-4 amd64 [upgradable from: 1:2.4.1-3]
+postfix/stable-updates 3.10.1 amd64 [upgradable from: 3.10.0]
+`
+	_, _, _, crit := parseAptUpgradableFull(aptRaw)
+	if len(crit) != 2 || crit[0] != "dovecot-core" || crit[1] != "postfix" {
+		t.Fatalf("unexpected critical apt updates: %v", crit)
+	}
+}

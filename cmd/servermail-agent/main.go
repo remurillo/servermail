@@ -149,6 +149,16 @@ func handleRequest(ctx context.Context, req agentproto.Request) agentproto.Respo
 		}
 		return okJSON(res)
 
+	case agentproto.ActionSystemConfigCheck:
+		checks, allOK := syshealth.RunStackConfigChecks(ctx)
+		vers := syshealth.CollectStackVersionsFresh(ctx)
+		return okJSON(agentproto.SystemConfigCheckResult{
+			CheckedAt:     time.Now().UTC().Format(time.RFC3339),
+			AllOK:         allOK,
+			Checks:        checks,
+			StackVersions: vers,
+		})
+
 	case agentproto.ActionServiceToggle:
 		var payload agentproto.ServiceTogglePayload
 		if err := json.Unmarshal(req.Payload, &payload); err != nil {
@@ -817,11 +827,8 @@ func applyDomainConfig(ctx context.Context, domainName, mailHostname string, has
 		if err != nil {
 			return fmt.Errorf("list sni hosts: %w", err)
 		}
-		if err := sysconfig.RebuildPostfixSNIMap(sysPaths, hosts); err != nil {
-			return fmt.Errorf("rebuild postfix sni map: %w", err)
-		}
-		if err := runCmd(ctx, 15*time.Second, "postmap", "-F", sysPaths.PostfixSNIMap); err != nil {
-			return fmt.Errorf("postmap -F: %w", err)
+		if err := rebuildAndCompilePostfixSNIMap(ctx, hosts); err != nil {
+			return err
 		}
 		// Promover certificado real como fallback global en Postfix y Dovecot si aún usan snakeoil
 		// (evita "certificado no confiable" en clientes que conectan sin SNI, como Samsung Mail).
@@ -833,6 +840,23 @@ func applyDomainConfig(ctx context.Context, domainName, mailHostname string, has
 		return fmt.Errorf("nginx -t failed: %w", err)
 	}
 	return reloadServices(ctx, toReload)
+}
+
+func rebuildAndCompilePostfixSNIMap(ctx context.Context, hosts []string) error {
+	if err := sysconfig.RebuildPostfixSNIMap(sysPaths, hosts); err != nil {
+		return fmt.Errorf("rebuild postfix sni map: %w", err)
+	}
+	mapType := sysconfig.DetectPostfixMapType("tls_server_sni_maps")
+	spec := sysconfig.PostfixMapSpec(mapType, sysPaths.PostfixSNIMap)
+	if err := runCmd(ctx, 15*time.Second, "postmap", "-F", spec); err != nil {
+		return fmt.Errorf("postmap -F %s: %w", spec, err)
+	}
+	if cur, err := runCmdOut(ctx, 5*time.Second, "postconf", "-h", "tls_server_sni_maps"); err == nil {
+		if strings.TrimSpace(cur) != spec {
+			_ = runCmd(ctx, 10*time.Second, "postconf", "-e", "tls_server_sni_maps="+spec)
+		}
+	}
+	return nil
 }
 
 func promoteDefaultFallbackCert(ctx context.Context, mailHostname string) {
@@ -1073,11 +1097,8 @@ func deleteDomainSSL(ctx context.Context, p agentproto.DomainDeleteSSLPayload) e
 	if err != nil {
 		return fmt.Errorf("list sni hosts: %w", err)
 	}
-	if err := sysconfig.RebuildPostfixSNIMap(sysPaths, hosts); err != nil {
-		return fmt.Errorf("rebuild postfix sni map: %w", err)
-	}
-	if err := runCmd(ctx, 15*time.Second, "postmap", "-F", sysPaths.PostfixSNIMap); err != nil {
-		return fmt.Errorf("postmap -F: %w", err)
+	if err := rebuildAndCompilePostfixSNIMap(ctx, hosts); err != nil {
+		return err
 	}
 
 	// 2. Si el certificado global por defecto de Postfix o Dovecot apuntaba a este hostname,
@@ -1125,8 +1146,7 @@ func removeDomainConfig(ctx context.Context, p agentproto.DomainRemovePayload) e
 
 	hosts, err := sysconfig.ListConfiguredSNIHostnames(sysPaths)
 	if err == nil {
-		_ = sysconfig.RebuildPostfixSNIMap(sysPaths, hosts)
-		_ = runCmd(ctx, 15*time.Second, "postmap", "-F", sysPaths.PostfixSNIMap)
+		_ = rebuildAndCompilePostfixSNIMap(ctx, hosts)
 	}
 	if p.PurgeSSL {
 		reassignDefaultFallbackAfterRemoval(ctx, p.MailHostname, hosts)

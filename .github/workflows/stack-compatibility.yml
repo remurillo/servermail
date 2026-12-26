@@ -1,0 +1,87 @@
+name: Mail Stack Compatibility Check
+
+on:
+  schedule:
+    # Cada lunes a las 06:00 UTC detecta cambios en nuevas versiones de Postfix/Dovecot/Rspamd/Nginx
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+  push:
+    paths:
+      - 'packaging/templates/**'
+      - 'packaging/scripts/**'
+      - 'internal/sysconfig/**'
+      - 'internal/rspamdpolicy/**'
+      - 'internal/webmail/**'
+      - 'internal/distro/**'
+      - 'internal/syshealth/**'
+      - 'scripts/test-stack-compat.sh'
+      - '.github/workflows/stack-compatibility.yml'
+  pull_request:
+    paths:
+      - 'packaging/templates/**'
+      - 'packaging/scripts/**'
+      - 'internal/sysconfig/**'
+      - 'internal/rspamdpolicy/**'
+      - 'internal/webmail/**'
+      - 'internal/distro/**'
+      - 'internal/syshealth/**'
+      - 'scripts/test-stack-compat.sh'
+      - '.github/workflows/stack-compatibility.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  go-tests:
+    name: Go Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Run unit tests
+        run: go test -race ./...
+
+  stack-matrix:
+    name: Stack (${{ matrix.label }})
+    runs-on: ubuntu-latest
+    continue-on-error: ${{ matrix.canary }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: Debian 12 (Bookworm)
+            image: debian:12
+            canary: false
+          - label: Debian 13 (Trixie)
+            image: debian:13
+            canary: false
+          - label: Ubuntu 24.04 LTS (Noble)
+            image: ubuntu:24.04
+            canary: false
+          - label: Fedora Latest
+            image: fedora:latest
+            canary: false
+          - label: Debian Testing (Canary / futuro Debian 14)
+            image: debian:testing
+            canary: true
+          - label: Fedora Rawhide (Canary)
+            image: fedora:rawhide
+            canary: true
+
+    container:
+      image: ${{ matrix.image }}
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Validate mail stack templates and config syntax
+        env:
+          DISTRO_LABEL: ${{ matrix.label }}
+        run: bash ./scripts/test-stack-compat.sh

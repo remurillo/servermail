@@ -1,6 +1,10 @@
 package agentproto
 
-import "encoding/json"
+import (
+	"encoding/json"
+
+	"servermail.es/servermail/internal/syshealth"
+)
 
 // Action define únicamente operaciones tipadas y permitidas en servermail-agent.
 // Nunca se aceptan comandos shell arbitrarios.
@@ -22,6 +26,7 @@ const (
 	ActionServiceToggle      Action = "service.toggle"
 	ActionSystemMetrics      Action = "system.metrics"
 	ActionSystemUpdatesApply Action = "system.updates_apply"
+	ActionSystemConfigCheck  Action = "system.config_check"
 	ActionSystemReboot       Action = "system.reboot"
 	ActionDNSVerify          Action = "dns.verify"
 	ActionMailQueueList      Action = "mailq.list"
@@ -105,10 +110,22 @@ type ServiceRestartPayload struct {
 	Service string `json:"service"` // postfix, dovecot, rspamd, redis-server, nginx, mariadb, fail2ban, sogo, memcached
 }
 
-// SystemUpdatesApplyResult devuelve el resumen tras aplicar actualizaciones del sistema.
+// SystemUpdatesApplyResult devuelve el resumen tras aplicar actualizaciones del sistema
+// junto con la validación automática de sintaxis de Postfix, Dovecot, Rspamd y Nginx.
 type SystemUpdatesApplyResult struct {
-	OK     bool   `json:"ok"`
-	Output string `json:"output"`
+	OK            bool                            `json:"ok"`
+	Output        string                          `json:"output"`
+	ConfigOK      bool                            `json:"config_ok"`
+	ConfigChecks  []syshealth.ConfigCheckResult   `json:"config_checks,omitempty"`
+	StackVersions []syshealth.StackServiceVersion `json:"stack_versions,omitempty"`
+}
+
+// SystemConfigCheckResult devuelve el diagnóstico bajo demanda de sintaxis y versiones del stack.
+type SystemConfigCheckResult struct {
+	CheckedAt     string                          `json:"checked_at"`
+	AllOK         bool                            `json:"all_ok"`
+	Checks        []syshealth.ConfigCheckResult   `json:"checks"`
+	StackVersions []syshealth.StackServiceVersion `json:"stack_versions,omitempty"`
 }
 
 // ServiceTogglePayload activa o desactiva un servicio opcional permitido (p. ej. fail2ban).
