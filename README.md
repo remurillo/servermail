@@ -14,6 +14,7 @@
   <a href="https://github.com/remurillo/servermail/releases/latest"><img src="https://img.shields.io/badge/Release-v2.2.3-38bdf8.svg" alt="Release v2.2.3" /></a>
   <a href="https://servermail.es"><img src="https://img.shields.io/badge/Web-servermail.es-0ea5e9.svg" alt="Web oficial" /></a>
   <a href="https://demo.servermail.es"><img src="https://img.shields.io/badge/Demo-En%20vivo-22c55e.svg" alt="Demo en vivo" /></a>
+  <a href="https://github.com/remurillo/servermail/actions/workflows/stack-compatibility.yml"><img src="https://github.com/remurillo/servermail/actions/workflows/stack-compatibility.yml/badge.svg" alt="Mail Stack Compatibility Check" /></a>
 </p>
 
 <p align="center">
@@ -29,6 +30,7 @@
 Despliega un stack completo de correo en producción en ~90 segundos con un solo comando — con **dominios, buzones y alias ilimitados**, **cero telemetría** y **sin licencias de pago**.
 
 * **Web oficial:** [https://servermail.es](https://servermail.es)
+* **Matriz de compatibilidad:** [https://servermail.es/compatibilidad](https://servermail.es/compatibilidad) ([docs/COMPATIBILIDAD.md](docs/COMPATIBILIDAD.md))
 * **Demo interactiva:** [https://demo.servermail.es](https://demo.servermail.es)
 * **Distribuciones Linux soportadas (`x86_64` / `amd64`):**
   * **Debian 12 / 13** (`.deb` vía repositorio APT firmado con GPG)
@@ -60,7 +62,7 @@ Al finalizar, abre `http://<IP_DE_TU_VPS>/servermail/` desde cualquier navegador
 * **Control avanzado de correo:** Alias Domains, BCC entrante/saliente, **Relays SMTP autenticados por dominio** (`sender_dependent_relayhost_maps` + `smtp_sasl_password_maps`), listas de correo, sincronización de cuotas en vivo, **Last Login Tracking** por buzón, aprendizaje automático Spam/Ham (`imapsieve` → `rspamc`), bloqueo de adjuntos peligrosos, auto-limpieza `Trash`/`Junk` (`doveadm expunge`), greylisting/throttling con Rspamd, histórico de tráfico y cuarentena sanitizada.
 * **Multi-Webmail + Exchange ActiveSync de serie:** Roundcube, **SOGo (correo + CalDAV/CardDAV + Exchange ActiveSync `sogo-activesync`, `PREFORK=15`, `OCSCacheFolderURL`, recordatorios por email, cuentas auxiliares y aislamiento multi-dominio)** y SnappyMail — instalables de forma independiente, seleccionables por dominio y con restricción opcional por IP/CIDR.
 * **Seguridad y resiliencia:** **2FA TOTP (RFC 6238)** con QR offline, códigos de recuperación y **Reset 2FA por buzón (ServerMail + SOGo)**, gestión de **Fail2Ban** en tiempo real, **Escudo `nftables`** personalizable (`inet servermail_shield`), **Dovecot Master User** opcional para `imapsync`, monitorización diaria de **listas negras RBL**, resolvedor DNS local **Unbound** y antivirus **ClamAV** opcionales.
-* **Operación y monitorización NOC:** salud del sistema (CPU, RAM, swap, discos, control de servicios, actualizaciones APT/DNF desde el panel), alertas automáticas (Telegram, Webhook, Email), backups programados (Local, SFTP/rsync, S3), módulos opcionales **Netdata** (proxy autenticado) y **Logwatch**, y directorios **Multi-LDAP** externos (OpenLDAP, FreeIPA, Active Directory) en solo lectura.
+* **Operación y monitorización NOC:** salud del sistema (CPU, RAM, swap, discos, control de servicios, **versiones del stack instaladas**, aviso de actualizaciones críticas de correo, actualizaciones APT/DNF con **validación automática post-actualización** de `postfix check` / `doveconf -n` / `rspamadm configtest` / `nginx -t` y botón bajo demanda), alertas automáticas (Telegram, Webhook, Email), backups programados (Local, SFTP/rsync, S3), módulos opcionales **Netdata** (proxy autenticado) y **Logwatch**, y directorios **Multi-LDAP** externos (OpenLDAP, FreeIPA, Active Directory) en solo lectura.
 * **Migración sin fricción:** CLI integrado (`servermail migrate iredmail` / `servermail migrate vps`) compatible con hashes `{SSHA512}` / `{BLF-CRYPT}` e importación directa de claves DKIM existentes.
 
 ### Stack gestionado
@@ -92,6 +94,7 @@ Para el cliente de escritorio opcional, consulta [desktop/README.md](desktop/REA
 
 ### Documentación
 
+* **[Compatibilidad, Actualizaciones y CI](docs/COMPATIBILIDAD.md)** — matriz oficial de distros probadas (Debian 12/13, Ubuntu 22.04/24.04/26.04, Fedora 44/45), adaptación automática (Dovecot 2.3/2.4+, Postfix `hash:`/`lmdb:`, Nginx `http2`), validación post-actualización y CI semanal.
 * **[Guía rápida de instalación](instalar.txt)** — pasos rápidos para VPS (servidor) y PC Linux (escritorio).
 * **[Manual y Ayuda de Funciones](docs/AYUDA.md)** — guía completa de todas las pantallas, DNS/SSL/DMARC, Fail2Ban, Escudo y CLI `servermail`.
 * **[Guía de Migración](docs/MIGRACION.md)** — cómo cambiar de VPS o migrar desde iRedMail sin cambiar contraseñas ni DKIM.
@@ -118,6 +121,7 @@ Todas las funcionalidades están disponibles sin restricciones ni licencias de p
 It deploys a complete, production-ready Linux mail stack in ~90 seconds with a single command — with **unlimited domains, mailboxes, and aliases**, **zero telemetry**, and **no paid license restrictions**.
 
 * **Website:** [https://servermail.es](https://servermail.es)
+* **Compatibility Matrix:** [https://servermail.es/compatibilidad](https://servermail.es/compatibilidad) ([docs/en/COMPATIBILITY.md](docs/en/COMPATIBILITY.md))
 * **Interactive Demo:** [https://demo.servermail.es](https://demo.servermail.es)
 * **Supported Linux Distributions (`x86_64` / `amd64`):**
   * **Debian 12 / 13** (`.deb` via signed APT repo)
@@ -149,7 +153,7 @@ After installation, open `http://<YOUR_VPS_IP>/servermail/` in any browser. Init
 * **Advanced Mail Controls:** Alias domains, incoming/outgoing BCC, **authenticated per-domain SMTP relays** (`sender_dependent_relayhost_maps` + `smtp_sasl_password_maps`), mailing lists, live mailbox quota sync, **Last Login Tracking**, automatic Spam/Ham learning (`imapsieve` → `rspamc`), dangerous attachment extension blocking, scheduled `Trash`/`Junk` auto-expunge (`doveadm expunge`), Rspamd greylisting/throttling, mail traffic logs, and sanitized quarantine.
 * **Optional Multi-Webmail + Built-in Exchange ActiveSync:** Roundcube, **SOGo (mail + CalDAV/CardDAV + out-of-the-box Exchange ActiveSync `sogo-activesync`, `PREFORK=15`, `OCSCacheFolderURL`, email calendar reminders, auxiliary accounts & multi-domain directory isolation)**, and SnappyMail — independently installable, selectable per domain, with optional IP/CIDR restrictions.
 * **Security & Resilience:** TOTP 2FA (RFC 6238) with offline QR, recovery codes & **1-click per-mailbox 2FA Reset (ServerMail + SOGo)**, real-time **Fail2Ban** management, customizable **`nftables` Shield** (`inet servermail_shield`), optional **Dovecot Master User** for `imapsync`, daily **RBL blacklist monitoring**, optional **Unbound** local DNS resolver, and optional **ClamAV** antivirus module.
-* **Operations & Monitoring:** NOC system health (CPU, RAM, swap, disks, service control, APT/DNF updates), automated alerts (Telegram, Webhook, Email), scheduled backups (Local, SFTP/rsync, S3), optional **Netdata** (authenticated proxy) & **Logwatch**, and external **Multi-LDAP** (OpenLDAP, FreeIPA, Active Directory) in read-only mode.
+* **Operations & Monitoring:** NOC system health (CPU, RAM, swap, disks, service control, **installed stack versions**, critical mail-package update warnings, APT/DNF updates with **automatic post-update syntax validation** via `postfix check` / `doveconf -n` / `rspamadm configtest` / `nginx -t` plus on-demand checks), automated alerts (Telegram, Webhook, Email), scheduled backups (Local, SFTP/rsync, S3), optional **Netdata** (authenticated proxy) & **Logwatch**, and external **Multi-LDAP** (OpenLDAP, FreeIPA, Active Directory) in read-only mode.
 * **Seamless Migration:** Built-in CLI (`servermail migrate iredmail` / `servermail migrate vps`) preserving `{SSHA512}`/`{BLF-CRYPT}` password hashes and existing DKIM keys.
 
 ### Managed Stack
@@ -181,6 +185,7 @@ For the optional desktop client, see [docs/en/DESKTOP.md](docs/en/DESKTOP.md).
 
 ### Documentation
 
+* **[Compatibility, Updates & CI](docs/en/COMPATIBILITY.md)** — official tested matrix (Debian 12/13, Ubuntu 22.04/24.04/26.04, Fedora 44/45), automatic runtime adaptations (Dovecot 2.3/2.4+, Postfix `hash:`/`lmdb:`, Nginx `http2`), post-update validation, and weekly CI.
 * **[Quick Install Guide](docs/en/INSTALL.md)** — VPS server & Linux desktop steps.
 * **[Features & Help Manual](docs/en/HELP.md)** — Full screen-by-screen guide, DNS/SSL/DMARC, Fail2Ban, Shield, and CLI.
 * **[Migration Guide](docs/en/MIGRATION.md)** — Moving VPS or migrating from iRedMail without changing passwords or DKIM.
