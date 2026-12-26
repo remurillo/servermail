@@ -55,6 +55,22 @@ if command -v apt-get >/dev/null 2>&1; then
     dovecot-core dovecot-imapd dovecot-pop3d dovecot-lmtpd dovecot-mysql dovecot-sieve dovecot-managesieved \
     rspamd nginx fail2ban
 elif command -v dnf >/dev/null 2>&1; then
+  # En Fedora, rspamd no está en los repos base; igual que install.sh usamos el COPR zuzzurro/rspamd
+  FEDORA_COPR_VER='$releasever'
+  if grep -qi "rawhide" /etc/os-release 2>/dev/null; then
+    FEDORA_COPR_VER="rawhide"
+  fi
+  cat > /etc/yum.repos.d/servermail-rspamd-fedora.repo <<EOF
+[copr:copr.fedorainfracloud.org:zuzzurro:rspamd]
+name=Rspamd para Fedora (COPR zuzzurro/rspamd)
+baseurl=https://download.copr.fedorainfracloud.org/results/zuzzurro/rspamd/fedora-${FEDORA_COPR_VER}-\$basearch/
+type=rpm-md
+skip_if_unavailable=True
+gpgcheck=1
+gpgkey=https://download.copr.fedorainfracloud.org/results/zuzzurro/rspamd/pubkey.gpg
+repo_gpgcheck=0
+enabled=1
+EOF
   dnf install -y -q --setopt=install_weak_deps=False \
     postfix postfix-mysql \
     dovecot dovecot-mysql dovecot-pigeonhole \
