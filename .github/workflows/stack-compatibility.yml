@@ -67,6 +67,12 @@ jobs:
           - label: Fedora Latest
             image: fedora:latest
             canary: false
+          - label: AlmaLinux 9
+            image: almalinux:9
+            canary: false
+          - label: AlmaLinux 10
+            image: almalinux:10
+            canary: false
           - label: Debian Testing (Canary / futuro Debian 14)
             image: debian:testing
             canary: true

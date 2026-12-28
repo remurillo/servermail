@@ -3,7 +3,7 @@
 # usando rpmbuild nativo (sin dependencias externas).
 set -euo pipefail
 
-VERSION="${1:-2.2.5}"
+VERSION="${1:-2.2.6}"
 ARCH="${2:-x86_64}"
 PKG_NAME="servermail-server"
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
@@ -26,7 +26,7 @@ URL:            https://servermail.es
 BuildArch:      ${ARCH}
 Provides:       servermail = %{version}
 Obsoletes:      servermail < %{version}
-Requires:       postfix, postfix-mysql, dovecot, dovecot-mysql, dovecot-pigeonhole, rspamd, (valkey or redis), nginx, mariadb-server, certbot, python3-certbot-nginx, nftables, rsync, openssl, cronie
+Requires:       postfix, postfix-mysql, dovecot, dovecot-mysql, dovecot-pigeonhole, rspamd, (valkey or redis), nginx, mariadb-server, certbot, python3-certbot-nginx, nftables, rsync, tar, openssl, cronie
 Recommends:     fail2ban
 
 %description

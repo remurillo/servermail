@@ -123,7 +123,7 @@ func TestValidateAndRenderFail2Ban(t *testing.T) {
 		"[sshd]\nenabled = true",
 		"[postfix]\nenabled = true",
 		"[dovecot]\nenabled = true",
-		"[nginx-http-auth]\nenabled = false",
+		"[nginx-http-auth]\nenabled = false\nlogencoding = iso-8859-1",
 		"[servermail]\nenabled = true",
 	} {
 		if !strings.Contains(rendered, want) {

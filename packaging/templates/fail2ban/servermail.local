@@ -17,6 +17,7 @@ backend = systemd
 
 [nginx-http-auth]
 enabled = true
+logencoding = iso-8859-1
 
 [servermail]
 enabled = true

@@ -55,12 +55,21 @@ if command -v apt-get >/dev/null 2>&1; then
     dovecot-core dovecot-imapd dovecot-pop3d dovecot-lmtpd dovecot-mysql dovecot-sieve dovecot-managesieved \
     rspamd nginx fail2ban
 elif command -v dnf >/dev/null 2>&1; then
-  # En Fedora, rspamd no está en los repos base; igual que install.sh usamos el COPR zuzzurro/rspamd
-  FEDORA_COPR_VER='$releasever'
-  if grep -qi "rawhide" /etc/os-release 2>/dev/null; then
-    FEDORA_COPR_VER="rawhide"
+  OS_ID="fedora"
+  OS_VER=""
+  if [[ -f /etc/os-release ]]; then
+    # shellcheck disable=SC1091
+    source /etc/os-release || true
+    OS_ID="${ID:-fedora}"
+    OS_VER="${VERSION_ID:-}"
   fi
-  cat > /etc/yum.repos.d/servermail-rspamd-fedora.repo <<EOF
+  if [[ "${OS_ID}" == "fedora" ]]; then
+    # En Fedora, rspamd no está en los repos base; igual que install.sh usamos el COPR zuzzurro/rspamd
+    FEDORA_COPR_VER='$releasever'
+    if grep -qi "rawhide" /etc/os-release 2>/dev/null; then
+      FEDORA_COPR_VER="rawhide"
+    fi
+    cat > /etc/yum.repos.d/servermail-rspamd-fedora.repo <<EOF
 [copr:copr.fedorainfracloud.org:zuzzurro:rspamd]
 name=Rspamd para Fedora (COPR zuzzurro/rspamd)
 baseurl=https://download.copr.fedorainfracloud.org/results/zuzzurro/rspamd/fedora-${FEDORA_COPR_VER}-\$basearch/
@@ -71,6 +80,14 @@ gpgkey=https://download.copr.fedorainfracloud.org/results/zuzzurro/rspamd/pubkey
 repo_gpgcheck=0
 enabled=1
 EOF
+  else
+    # En AlmaLinux / Rocky / RHEL habilitar EPEL, CRB y repositorio oficial de Rspamd
+    EL_MAJOR="${OS_VER%%.*}"
+    [[ -z "${EL_MAJOR}" ]] && EL_MAJOR="9"
+    dnf install -y -q curl ca-certificates epel-release "dnf-command(config-manager)" >/dev/null 2>&1 || true
+    dnf config-manager --set-enabled crb >/dev/null 2>&1 || true
+    curl -fsSL "https://rspamd.com/rpm-stable/centos-${EL_MAJOR}/rspamd.repo" -o /etc/yum.repos.d/rspamd.repo
+  fi
   dnf install -y -q --setopt=install_weak_deps=False \
     postfix postfix-mysql \
     dovecot dovecot-mysql dovecot-pigeonhole \

@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GNU%20AGPLv3-10b981.svg" alt="Licencia: GNU AGPLv3" /></a>
-  <a href="https://github.com/remurillo/servermail/releases/latest"><img src="https://img.shields.io/badge/Release-v2.2.5-38bdf8.svg" alt="Release v2.2.5" /></a>
+  <a href="https://github.com/remurillo/servermail/releases/latest"><img src="https://img.shields.io/badge/Release-v2.2.6-38bdf8.svg" alt="Release v2.2.6" /></a>
   <a href="https://servermail.es"><img src="https://img.shields.io/badge/Web-servermail.es-0ea5e9.svg" alt="Web oficial" /></a>
   <a href="https://demo.servermail.es"><img src="https://img.shields.io/badge/Demo-En%20vivo-22c55e.svg" alt="Demo en vivo" /></a>
   <a href="https://github.com/remurillo/servermail/actions/workflows/stack-compatibility.yml"><img src="https://github.com/remurillo/servermail/actions/workflows/stack-compatibility.yml/badge.svg" alt="Mail Stack Compatibility Check" /></a>
@@ -62,7 +62,8 @@ Despliega un stack completo de correo en producción en ~90 segundos con un solo
 * **Distribuciones Linux soportadas (`x86_64` / `amd64`):**
   * **Debian 12 / 13** (`.deb` vía repositorio APT firmado con GPG)
   * **Ubuntu 22.04 / 24.04 / 26.04** (`.deb` vía repositorio APT firmado con GPG)
-  * **Fedora 44 / 45** (`.rpm` vía repositorio DNF firmado; empaquetado `.rpm` también preparado para Rocky/AlmaLinux)
+  * **AlmaLinux 9 / 10** (`.rpm` vía repositorio DNF firmado, SELinux `Enforcing`)
+  * **Fedora 44 / 45** (`.rpm` vía repositorio DNF firmado, SELinux `Enforcing`)
 
 ### Instalación rápida (90 segundos)
 
@@ -121,7 +122,7 @@ Para el cliente de escritorio opcional, consulta [desktop/README.md](desktop/REA
 
 ### Documentación
 
-* **[Compatibilidad, Actualizaciones y CI](docs/COMPATIBILIDAD.md)** — matriz oficial de distros probadas (Debian 12/13, Ubuntu 22.04/24.04/26.04, Fedora 44/45), adaptación automática (Dovecot 2.3/2.4+, Postfix `hash:`/`lmdb:`, Nginx `http2`), validación post-actualización y CI semanal.
+* **[Compatibilidad, Actualizaciones y CI](docs/COMPATIBILIDAD.md)** — matriz oficial de distros probadas (Debian 12/13, Ubuntu 22.04/24.04/26.04, AlmaLinux 9/10, Fedora 44/45), adaptación automática (Dovecot 2.3/2.4+, Postfix `hash:`/`lmdb:`, Nginx `http2`), validación post-actualización y CI semanal.
 * **[Guía rápida de instalación](instalar.txt)** — pasos rápidos para VPS (servidor) y PC Linux (escritorio).
 * **[Manual y Ayuda de Funciones](docs/AYUDA.md)** — guía completa de todas las pantallas, DNS/SSL/DMARC, Fail2Ban, Escudo y CLI `servermail`.
 * **[Guía de Migración](docs/MIGRACION.md)** — cómo cambiar de VPS o migrar desde iRedMail sin cambiar contraseñas ni DKIM.
@@ -153,7 +154,8 @@ It deploys a complete, production-ready Linux mail stack in ~90 seconds with a s
 * **Supported Linux Distributions (`x86_64` / `amd64`):**
   * **Debian 12 / 13** (`.deb` via signed APT repo)
   * **Ubuntu 22.04 / 24.04 / 26.04** (`.deb` via signed APT repo)
-  * **Fedora 44 / 45** (`.rpm` via signed DNF repo; `.rpm` packaging also prepared for Rocky/AlmaLinux)
+  * **AlmaLinux 9 / 10** (`.rpm` via signed DNF repo, SELinux `Enforcing`)
+  * **Fedora 44 / 45** (`.rpm` via signed DNF repo, SELinux `Enforcing`)
 
 ### Quick Install (90 seconds)
 
@@ -212,7 +214,7 @@ For the optional desktop client, see [docs/en/DESKTOP.md](docs/en/DESKTOP.md).
 
 ### Documentation
 
-* **[Compatibility, Updates & CI](docs/en/COMPATIBILITY.md)** — official tested matrix (Debian 12/13, Ubuntu 22.04/24.04/26.04, Fedora 44/45), automatic runtime adaptations (Dovecot 2.3/2.4+, Postfix `hash:`/`lmdb:`, Nginx `http2`), post-update validation, and weekly CI.
+* **[Compatibility, Updates & CI](docs/en/COMPATIBILITY.md)** — official tested matrix (Debian 12/13, Ubuntu 22.04/24.04/26.04, AlmaLinux 9/10, Fedora 44/45), automatic runtime adaptations (Dovecot 2.3/2.4+, Postfix `hash:`/`lmdb:`, Nginx `http2`), post-update validation, and weekly CI.
 * **[Quick Install Guide](docs/en/INSTALL.md)** — VPS server & Linux desktop steps.
 * **[Features & Help Manual](docs/en/HELP.md)** — Full screen-by-screen guide, DNS/SSL/DMARC, Fail2Ban, Shield, and CLI.
 * **[Migration Guide](docs/en/MIGRATION.md)** — Moving VPS or migrating from iRedMail without changing passwords or DKIM.

@@ -576,7 +576,7 @@ func RenderFail2BanJailLocal(cfg Fail2BanConfig) string {
 	fmt.Fprintf(&b, "[postfix]\nenabled = %s\nbackend = systemd\n\n", boolStr(cfg.JailPostfix))
 	fmt.Fprintf(&b, "[postfix-sasl]\nenabled = %s\nbackend = systemd\n\n", boolStr(cfg.JailPostfix))
 	fmt.Fprintf(&b, "[dovecot]\nenabled = %s\nbackend = systemd\n\n", boolStr(cfg.JailDovecot))
-	fmt.Fprintf(&b, "[nginx-http-auth]\nenabled = %s\n\n", boolStr(cfg.JailNginx))
+	fmt.Fprintf(&b, "[nginx-http-auth]\nenabled = %s\nlogencoding = iso-8859-1\n\n", boolStr(cfg.JailNginx))
 	fmt.Fprintf(&b, "[servermail]\nenabled = %s\nbackend = systemd\njournalmatch = _SYSTEMD_UNIT=servermail-server.service\nport = http,https\nfilter = servermail\nmaxretry = %d\nfindtime = %s\nbantime = %s\n",
 		boolStr(cfg.JailServerMail), cfg.MaxRetry, cfg.FindTime, cfg.BanTime)
 	return b.String()

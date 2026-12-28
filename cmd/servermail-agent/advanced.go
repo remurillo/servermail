@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"net/http"
@@ -297,6 +299,30 @@ repo_gpgcheck=0
 enabled=1
 `
 	} else {
+		// En AlmaLinux / Rocky / RHEL, SOGo requiere libmemcached (provisto por libmemcached-awesome-tools en CRB).
+		elMajor := strings.SplitN(d.VersionID, ".", 2)[0]
+		if elMajor == "" {
+			elMajor = "9"
+		}
+		if pm := distro.PackageManager(); pm != "" {
+			_ = runCmd(ctx, 30*time.Second, pm, "install", "-y", "dnf-command(config-manager)")
+			if d.ID == "ol" {
+				_ = runCmd(ctx, 30*time.Second, pm, "config-manager", "--set-enabled", "ol"+elMajor+"_codeready_builder")
+			} else {
+				_ = runCmd(ctx, 30*time.Second, pm, "config-manager", "--set-enabled", "crb")
+			}
+		}
+		// Comprobar si upstream packages.sogo.nu ya publica paquetes para esta versión mayor EL (p. ej. EL10).
+		checkURL := fmt.Sprintf("https://packages.sogo.nu/nightly/5/rhel/%s/x86_64/repodata/repomd.xml", elMajor)
+		client := &http.Client{Timeout: 10 * time.Second}
+		if req, err := http.NewRequestWithContext(ctx, http.MethodHead, checkURL, nil); err == nil {
+			if resp, err := client.Do(req); err == nil {
+				_ = resp.Body.Close()
+				if resp.StatusCode == http.StatusNotFound {
+					return fmt.Errorf("SOGo todavía no publica paquetes RPM oficiales para RHEL/AlmaLinux %s en packages.sogo.nu (usa Roundcube o SnappyMail en EL%s, o AlmaLinux 9 para SOGo)", elMajor, elMajor)
+				}
+			}
+		}
 		repoPath = "/etc/yum.repos.d/servermail-sogo-el.repo"
 		repoContent = `[sogo-servermail]
 name=SOGo Repository (gestionado por ServerMail)
@@ -312,6 +338,26 @@ gpgcheck=0
 		return fmt.Errorf("write sogo repo: %w", err)
 	}
 	return aptUpdateNonInteractive(ctx)
+}
+
+func randomHexString(nBytes int) string {
+	b := make([]byte, nBytes)
+	if _, err := rand.Read(b); err != nil {
+		return "ServerMailRoundcubeKey24"
+	}
+	return hex.EncodeToString(b)
+}
+
+func applySELinuxRWContext(ctx context.Context, dir string) {
+	if _, err := exec.LookPath("semanage"); err == nil {
+		pattern := strings.TrimRight(dir, "/") + "(/.*)?"
+		if err := runCmd(ctx, 15*time.Second, "semanage", "fcontext", "-a", "-t", "httpd_sys_rw_content_t", pattern); err != nil {
+			_ = runCmd(ctx, 15*time.Second, "semanage", "fcontext", "-m", "-t", "httpd_sys_rw_content_t", pattern)
+		}
+	}
+	if _, err := exec.LookPath("restorecon"); err == nil {
+		_ = runCmd(ctx, 15*time.Second, "restorecon", "-RF", dir)
+	}
 }
 
 const (
@@ -427,7 +473,6 @@ func configureWebmail(ctx context.Context, cfg webmail.ServerConfig) (webmail.Se
 
 	// 1. Roundcube (Debian/Ubuntu apt o Fedora/RHEL dnf + SQLite3 + tema Elastic + ManageSieve)
 	isRPM := distro.Detect().IsRPM()
-	webUser := distro.WebUser()
 	if cfg.RoundcubeEnabled {
 		if _, err := os.Stat(filepath.Join(p.RoundcubeRoot, "index.php")); os.IsNotExist(err) {
 			var rcPkgs []string
@@ -442,23 +487,48 @@ func configureWebmail(ctx context.Context, cfg webmail.ServerConfig) (webmail.Se
 			p.RoundcubeRoot, p.RoundcubeConfDir = distro.RoundcubeDirs()
 		}
 		startPHPFPM(ctx)
+		phpUser := distro.PHPFPMUser()
 		if err := os.MkdirAll(filepath.Join(p.RoundcubeConfDir, "conf.d"), 0o755); err == nil {
 			dropin := filepath.Join(p.RoundcubeConfDir, "conf.d", "99-servermail.php")
 			_ = os.WriteFile(dropin, []byte(webmail.RenderRoundcubeConfig()), 0o640)
-			if u, err := user.Lookup(webUser); err == nil {
+			if u, err := user.Lookup(phpUser); err == nil {
 				gid, _ := strconv.Atoi(u.Gid)
 				_ = os.Chown(dropin, 0, gid)
 			}
 			mainCfg := filepath.Join(p.RoundcubeConfDir, "config.inc.php")
-			if b, err := os.ReadFile(mainCfg); err == nil && !strings.Contains(string(b), "99-servermail.php") {
-				incLine := fmt.Sprintf("\n// ServerMail auto-config\nif (file_exists('%s')) { require '%s'; }\n", dropin, dropin)
-				_ = os.WriteFile(mainCfg, append(b, []byte(incLine)...), 0o640)
+			if b, err := os.ReadFile(mainCfg); err == nil {
+				if !strings.Contains(string(b), "99-servermail.php") {
+					incLine := fmt.Sprintf("\n// ServerMail auto-config\nif (file_exists('%s')) { require '%s'; }\n", dropin, dropin)
+					_ = os.WriteFile(mainCfg, append(b, []byte(incLine)...), 0o640)
+				}
+			} else if os.IsNotExist(err) && isRPM {
+				// En paquetes RPM/EPEL (AlmaLinux/Rocky/Fedora) roundcubemail solo incluye config.inc.php.sample.
+				// Generamos config.inc.php con SQLite3 local y des_key aleatoria para arranque inmediato sin MySQL.
+				rcDataDir := "/var/lib/roundcubemail"
+				_ = os.MkdirAll(rcDataDir, 0o770)
+				if u, err := user.Lookup(phpUser); err == nil {
+					gid, _ := strconv.Atoi(u.Gid)
+					_ = os.Chown(rcDataDir, 0, gid)
+				}
+				applySELinuxRWContext(ctx, rcDataDir)
+				desKey := randomHexString(12)
+				bootstrapCfg := fmt.Sprintf("<?php\n// Generado automáticamente por ServerMail (SQLite3 local)\n$config['db_dsnw'] = 'sqlite:////var/lib/roundcubemail/sqlite.db?mode=0640';\n$config['des_key'] = '%s';\nif (file_exists('%s')) { require '%s'; }\n", desKey, dropin, dropin)
+				_ = os.WriteFile(mainCfg, []byte(bootstrapCfg), 0o640)
+			}
+			if u, err := user.Lookup(phpUser); err == nil {
+				gid, _ := strconv.Atoi(u.Gid)
+				_ = os.Chown(mainCfg, 0, gid)
+			}
+			if isRPM {
+				if _, err := exec.LookPath("restorecon"); err == nil {
+					_ = runCmd(ctx, 10*time.Second, "restorecon", "-RF", p.RoundcubeConfDir)
+				}
 			}
 		}
 		_ = os.MkdirAll("/var/log/roundcube", 0o750)
 		if f, err := os.OpenFile("/var/log/roundcube/errors.log", os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o640); err == nil {
 			_ = f.Close()
-			if u, err := user.Lookup(webUser); err == nil {
+			if u, err := user.Lookup(phpUser); err == nil {
 				uid, _ := strconv.Atoi(u.Uid)
 				gid, _ := strconv.Atoi(u.Gid)
 				_ = os.Chown("/var/log/roundcube/errors.log", uid, gid)
@@ -562,6 +632,10 @@ func configureWebmail(ctx context.Context, cfg webmail.ServerConfig) (webmail.Se
 			}
 		}
 		startPHPFPM(ctx)
+		if _, err := exec.LookPath("tar"); err != nil {
+			_ = pkgInstallNonInteractive(ctx, "tar")
+		}
+		phpUser := distro.PHPFPMUser()
 		if _, err := os.Stat(filepath.Join(p.SnappyMailRoot, "index.php")); os.IsNotExist(err) {
 			if err := os.MkdirAll(p.SnappyMailRoot, 0o755); err != nil {
 				return webmail.ServerStatus{}, err
@@ -571,7 +645,7 @@ func configureWebmail(ctx context.Context, cfg webmail.ServerConfig) (webmail.Se
 				return webmail.ServerStatus{}, fmt.Errorf("descargar snappymail: %w", err)
 			}
 			_ = os.MkdirAll(filepath.Join(p.SnappyMailRoot, "data/_data_/_default_/logs"), 0o750)
-			if u, err := user.Lookup(webUser); err == nil {
+			if u, err := user.Lookup(phpUser); err == nil {
 				uid, _ := strconv.Atoi(u.Uid)
 				gid, _ := strconv.Atoi(u.Gid)
 				_ = filepath.Walk(p.SnappyMailRoot, func(fp string, _ os.FileInfo, err error) error {
@@ -580,6 +654,9 @@ func configureWebmail(ctx context.Context, cfg webmail.ServerConfig) (webmail.Se
 					}
 					return nil
 				})
+			}
+			if isRPM {
+				applySELinuxRWContext(ctx, filepath.Join(p.SnappyMailRoot, "data"))
 			}
 		}
 	}

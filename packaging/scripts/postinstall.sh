@@ -43,6 +43,7 @@ EOF
 fi
 
 # 1. Usuarios de sistema (servermail sin privilegios + vmail uid/gid 2000)
+mkdir -p /var/vmail /var/www/html /var/lib/rspamd/dkim /var/lib/rspamd/servermail /var/lib/servermail/quarantine /etc/dovecot/servermail.d /etc/postfix/sql /etc/postfix/ldap "${CFG_DIR}" "${CFG_DIR}/idiomas"
 if ! id -u servermail >/dev/null 2>&1; then
   useradd --system --no-create-home --shell /usr/sbin/nologin servermail
 fi
@@ -50,10 +51,8 @@ if ! getent group vmail >/dev/null 2>&1; then
   groupadd -g 2000 vmail
 fi
 if ! id -u vmail >/dev/null 2>&1; then
-  useradd -u 2000 -g 2000 --home-dir /var/vmail --create-home --shell /usr/sbin/nologin vmail
+  useradd -u 2000 -g 2000 --home-dir /var/vmail --no-create-home --shell /usr/sbin/nologin vmail
 fi
-
-mkdir -p /var/vmail /var/www/html /var/lib/rspamd/dkim /var/lib/rspamd/servermail /var/lib/servermail/quarantine /etc/dovecot/servermail.d /etc/postfix/sql /etc/postfix/ldap "${CFG_DIR}" "${CFG_DIR}/idiomas"
 if [[ -d /usr/share/servermail/idiomas ]]; then
   for langf in /usr/share/servermail/idiomas/*.conf; do
     [[ -f "${langf}" ]] || continue
@@ -446,6 +445,9 @@ EOF
     if [[ -f "${TMPL_DIR}/fail2ban/servermail.local" ]] && ! grep -q "\[servermail\]" /etc/fail2ban/jail.d/servermail.local 2>/dev/null; then
       cp "${TMPL_DIR}/fail2ban/servermail.local" /etc/fail2ban/jail.d/servermail.local
     fi
+    if [[ -f /etc/fail2ban/jail.d/servermail.local ]] && grep -q '^\[nginx-http-auth\]' /etc/fail2ban/jail.d/servermail.local 2>/dev/null && ! grep -q '^[[:space:]]*logencoding[[:space:]]*=' /etc/fail2ban/jail.d/servermail.local 2>/dev/null; then
+      sed -i '/^\[nginx-http-auth\]/a logencoding = iso-8859-1' /etc/fail2ban/jail.d/servermail.local || true
+    fi
   fi
   # Fase 5: aprovisionar mapas SQL de BCC y transport en actualizaciones existentes
   for map in mysql-sender-bcc-maps mysql-recipient-bcc-maps mysql-transport-maps; do
@@ -617,8 +619,12 @@ if command -v setsebool >/dev/null 2>&1; then
   setsebool -P httpd_can_network_connect 1 >/dev/null 2>&1 || true
   setsebool -P httpd_can_sendmail 1 >/dev/null 2>&1 || true
 fi
+if command -v semanage >/dev/null 2>&1; then
+  semanage fcontext -a -t mail_spool_t '/var/vmail(/.*)?' >/dev/null 2>&1 \
+    || semanage fcontext -m -t mail_spool_t '/var/vmail(/.*)?' >/dev/null 2>&1 || true
+fi
 if command -v restorecon >/dev/null 2>&1; then
-  restorecon -RF /etc/nginx /etc/postfix /etc/dovecot /var/vmail /usr/local/bin/servermail /usr/local/bin/servermail-agent /usr/local/bin/servermail-server >/dev/null 2>&1 || true
+  restorecon -RF /etc/nginx /etc/postfix /etc/dovecot /var/vmail /var/lib/postfix /var/spool/postfix /usr/local/bin/servermail /usr/local/bin/servermail-agent /usr/local/bin/servermail-server >/dev/null 2>&1 || true
 fi
 
 # 6. Asegurar directorios spool/tmpfiles (clave en Fedora 45 RPM) y arrancar servicios

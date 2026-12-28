@@ -131,6 +131,41 @@ func WebUser() string {
 	return "www-data"
 }
 
+// ParsePHPFPMUser extrae el usuario configurado en /etc/php-fpm.d/www.conf (puro para tests).
+func ParsePHPFPMUser(content string) string {
+	sc := bufio.NewScanner(strings.NewReader(content))
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" || strings.HasPrefix(line, ";") || strings.HasPrefix(line, "#") {
+			continue
+		}
+		k, v, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		if strings.TrimSpace(k) == "user" {
+			u := strings.TrimSpace(v)
+			if u != "" {
+				return u
+			}
+		}
+	}
+	return ""
+}
+
+// PHPFPMUser devuelve el usuario real con el que se ejecuta PHP-FPM
+// (en AlmaLinux/RHEL/Fedora suele ser "apache" aunque Nginx corra como "nginx").
+func PHPFPMUser() string {
+	if b, err := os.ReadFile("/etc/php-fpm.d/www.conf"); err == nil {
+		if u := ParsePHPFPMUser(string(b)); u != "" {
+			if _, err := user.Lookup(u); err == nil {
+				return u
+			}
+		}
+	}
+	return WebUser()
+}
+
 // RedisServiceName detecta el nombre real de la unidad systemd de Redis/Valkey según la distribución.
 func RedisServiceName() string {
 	candidates := []string{"redis-server", "valkey", "redis"}

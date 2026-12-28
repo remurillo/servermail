@@ -1,7 +1,7 @@
 name: "servermail-server"
 arch: "amd64"
 platform: "linux"
-version: "2.2.5"
+version: "2.2.6"
 release: "1"
 section: "mail"
 priority: "optional"
@@ -27,6 +27,7 @@ depends:
   - python3-certbot-nginx
   - nftables
   - rsync
+  - tar
   - openssl
   - cronie
 

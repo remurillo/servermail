@@ -8,7 +8,7 @@ Este documento detalla las distribuciones Linux probadas y soportadas oficialmen
 
 ## 1. Matriz oficial de distribuciones probadas (`x86_64 / amd64`)
 
-A fecha de **diciembre de 2026**, ServerMail está probado y verificado en las siguientes **7 versiones Linux** (incluyendo webmails Roundcube, SOGo + ActiveSync y SnappyMail, Multi-LDAP, Fail2Ban, Escudo nftables, Netdata, Logwatch, Unbound y ClamAV):
+A fecha de **diciembre de 2026**, ServerMail está probado y verificado en las siguientes **9 versiones Linux** (incluyendo webmails Roundcube, SOGo + ActiveSync y SnappyMail, Multi-LDAP, Fail2Ban, Escudo nftables, Netdata, Logwatch, Unbound y ClamAV):
 
 | Distribución | Estado | Formato / Repo | Dovecot | Postfix mapas | Nginx HTTP/2 | Caché Rspamd | SOGo + ActiveSync | SELinux |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -17,10 +17,12 @@ A fecha de **diciembre de 2026**, ServerMail está probado y verificado en las s
 | **Ubuntu 22.04 LTS** (*Jammy*) | Probada | `.deb` / APT | `2.3` | `hash:` | `listen 443 ssl http2;` | `redis-server` | `packages.sogo.nu` (auto) | N/A |
 | **Ubuntu 24.04 LTS** (*Noble*) | Probada · Recomendada | `.deb` / APT | `2.3` | `hash:` | `listen 443 ssl http2;` | `redis-server` | `packages.sogo.nu` (auto) | N/A |
 | **Ubuntu 26.04 LTS** (*Resolute*) | Probada | `.deb` / APT | `2.4+` | `hash:` / `lmdb:` | `listen 443 ssl; http2 on;` | `redis` / `valkey` | Auto | N/A |
-| **Fedora 44** | Probada | `.rpm` / DNF5 | `2.4+` | `lmdb:` / `hash:` | `listen 443 ssl; http2 on;` | `valkey` | COPR `clang/sogo` (auto) | Automático |
-| **Fedora 45** | Probada | `.rpm` / DNF5 | `2.4+` | `lmdb:` / `hash:` | `listen 443 ssl; http2 on;` | `valkey` | COPR `clang/sogo` (auto) | Automático |
+| **AlmaLinux 9** (*9.x LTS*) | Probada · Recomendada | `.rpm` / DNF | `2.3` | `hash:` | `listen 443 ssl http2;` | `valkey` | `packages.sogo.nu` + CRB (auto) | `Enforcing` (Automático) |
+| **AlmaLinux 10** (*10.x LTS*) | Probada | `.rpm` / DNF | `2.3` | `lmdb:` | `listen 443 ssl; http2 on;` | `valkey` | Pendiente upstream `rhel/10` *(Roundcube y SnappyMail OK)* | `Enforcing` (Automático) |
+| **Fedora 44** | Probada | `.rpm` / DNF5 | `2.4+` | `lmdb:` / `hash:` | `listen 443 ssl; http2 on;` | `valkey` | COPR `clang/sogo` (auto) | `Enforcing` (Automático) |
+| **Fedora 45** | Probada | `.rpm` / DNF5 | `2.4+` | `lmdb:` / `hash:` | `listen 443 ssl; http2 on;` | `valkey` | COPR `clang/sogo` (auto) | `Enforcing` (Automático) |
 
-> El empaquetado `.rpm` y las rutas del agente (`internal/distro/distro.go`) también están preparados para derivadas RHEL/Rocky/AlmaLinux.
+> El empaquetado `.rpm` y las rutas del agente (`internal/distro/distro.go`) también están preparados para derivadas RHEL/Rocky/Oracle Linux.
 
 ---
 
@@ -41,7 +43,7 @@ ServerMail detecta las capacidades reales del servidor en el que se instala y ge
   - En Nginx `>= 1.25.1` (Debian 13, Ubuntu 26.04, Fedora 44/45) genera `listen 443 ssl;` + `http2 on;`, evitando avisos de deprecación y futuras roturas.
 - **Redis vs Valkey y Nginx/PHP-FPM/SELinux:**
   - `internal/distro/distro.go` detecta automáticamente la unidad `redis-server` / `valkey` / `redis`, las rutas de Nginx (`sites-available` vs `conf.d`), el usuario web (`www-data` vs `nginx`) y el socket PHP-FPM.
-  - En Fedora/RHEL `postinstall.sh` aplica `setsebool` (`httpd_can_network_connect`, `httpd_can_sendmail`) y `restorecon` automáticamente.
+  - En Fedora/RHEL/AlmaLinux `postinstall.sh` aplica `setsebool` (`httpd_can_network_connect`, `httpd_can_sendmail`), contexto `mail_spool_t` en `/var/vmail(/.*)?` (`semanage fcontext`) y `restorecon` automáticamente para operar en SELinux `Enforcing`.
 
 ---
 
@@ -88,7 +90,7 @@ El repositorio incluye un workflow automatizado en GitHub Actions para detectar 
 - **Frecuencia:** todos los **lunes a las 06:00 UTC**, ejecución manual (`workflow_dispatch`) y en cada `push` / `pull_request` que modifique plantillas o lógica de configuración del stack.
 - **Matriz probada en CI:**
   - `go test -race ./...`
-  - Contenedores estables (obligatorios): `debian:12`, `debian:13`, `ubuntu:24.04`, `fedora:latest`
+  - Contenedores estables (obligatorios): `debian:12`, `debian:13`, `ubuntu:24.04`, `fedora:latest`, `almalinux:9`, `almalinux:10`
   - Contenedores *canary* (aviso temprano con `continue-on-error: true`): `debian:testing` (futuro Debian 14) y `fedora:rawhide`
 
 ### Ejecutar la validación localmente con Docker o Podman
