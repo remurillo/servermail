@@ -13,7 +13,10 @@ if command -v apt-get >/dev/null 2>&1 && [[ -f /usr/share/servermail/apt/serverm
   install -d -m 0755 /usr/share/keyrings
   install -m 0644 /usr/share/servermail/apt/servermail.gpg /usr/share/keyrings/servermail.gpg
   if [[ ! -f /etc/apt/sources.list.d/servermail.list ]]; then
-    echo "deb [arch=amd64 signed-by=/usr/share/keyrings/servermail.gpg] https://servermail.es/apt stable main" > /etc/apt/sources.list.d/servermail.list
+    echo "deb [arch=amd64 signed-by=/usr/share/keyrings/servermail.gpg] https://repo.servermail.es/apt stable main" > /etc/apt/sources.list.d/servermail.list
+    chmod 0644 /etc/apt/sources.list.d/servermail.list
+  elif grep -q "https://servermail\.es/apt" /etc/apt/sources.list.d/servermail.list 2>/dev/null; then
+    sed -i 's|https://servermail\.es/apt|https://repo.servermail.es/apt|g' /etc/apt/sources.list.d/servermail.list
     chmod 0644 /etc/apt/sources.list.d/servermail.list
   fi
 fi
@@ -26,12 +29,15 @@ if (command -v dnf >/dev/null 2>&1 || command -v yum >/dev/null 2>&1) && [[ -f /
     cat > /etc/yum.repos.d/servermail.repo <<'EOF'
 [servermail]
 name=ServerMail Official Repository
-baseurl=https://servermail.es/apt/rpm/
+baseurl=https://repo.servermail.es/rpm/
 enabled=1
 gpgcheck=1
 repo_gpgcheck=1
 gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-servermail
 EOF
+    chmod 0644 /etc/yum.repos.d/servermail.repo
+  elif grep -q "https://servermail\.es/apt/rpm" /etc/yum.repos.d/servermail.repo 2>/dev/null; then
+    sed -i 's|https://servermail\.es/apt/rpm|https://repo.servermail.es/rpm|g' /etc/yum.repos.d/servermail.repo
     chmod 0644 /etc/yum.repos.d/servermail.repo
   fi
 fi

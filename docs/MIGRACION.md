@@ -227,8 +227,8 @@ rsync -aHAX --numeric-ids --info=progress2 \
    ```bash
    apt-get update && apt-get install -y curl ca-certificates gnupg
    install -d -m 0755 /usr/share/keyrings
-   curl -fsSL https://servermail.es/apt/servermail.gpg -o /usr/share/keyrings/servermail.gpg
-   echo "deb [signed-by=/usr/share/keyrings/servermail.gpg] https://servermail.es/apt stable main" \
+   curl -fsSL https://repo.servermail.es/apt/servermail.gpg -o /usr/share/keyrings/servermail.gpg
+   echo "deb [arch=amd64 signed-by=/usr/share/keyrings/servermail.gpg] https://repo.servermail.es/apt stable main" \
      > /etc/apt/sources.list.d/servermail.list
    apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y servermail-server
    ```

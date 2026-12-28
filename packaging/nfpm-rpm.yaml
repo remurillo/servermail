@@ -1,7 +1,7 @@
 name: "servermail-server"
 arch: "amd64"
 platform: "linux"
-version: "2.2.4"
+version: "2.2.5"
 release: "1"
 section: "mail"
 priority: "optional"
@@ -56,6 +56,10 @@ contents:
       mode: 0644
   - src: ./idiomas/en.conf
     dst: /usr/share/servermail/idiomas/en.conf
+    file_info:
+      mode: 0644
+  - src: ./packaging/apt/servermail-gpg.asc
+    dst: /usr/share/servermail/apt/RPM-GPG-KEY-servermail
     file_info:
       mode: 0644
   - src: ./packaging/templates/

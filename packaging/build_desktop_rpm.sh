@@ -3,7 +3,7 @@
 # a partir del binario compilado de Tauri v2 en desktop/src-tauri/target/release/servermail-desktop.
 set -euo pipefail
 
-VERSION="${1:-2.2.4}"
+VERSION="${1:-2.2.5}"
 ARCH="${2:-x86_64}"
 PKG_NAME="servermail-desktop"
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
@@ -83,12 +83,15 @@ if [[ -f /usr/share/servermail-desktop/RPM-GPG-KEY-servermail ]]; then
     cat > /etc/yum.repos.d/servermail.repo <<'REPOEOF'
 [servermail]
 name=ServerMail Official Repository
-baseurl=https://servermail.es/apt/rpm/
+baseurl=https://repo.servermail.es/rpm/
 enabled=1
 gpgcheck=1
 repo_gpgcheck=1
 gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-servermail
 REPOEOF
+    chmod 0644 /etc/yum.repos.d/servermail.repo
+  elif grep -q "https://servermail\.es/apt/rpm" /etc/yum.repos.d/servermail.repo 2>/dev/null; then
+    sed -i 's|https://servermail\.es/apt/rpm|https://repo.servermail.es/rpm|g' /etc/yum.repos.d/servermail.repo
     chmod 0644 /etc/yum.repos.d/servermail.repo
   fi
 fi
