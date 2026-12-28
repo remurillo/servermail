@@ -84,7 +84,8 @@ EOF
     # En AlmaLinux / Rocky / RHEL habilitar EPEL, CRB y repositorio oficial de Rspamd
     EL_MAJOR="${OS_VER%%.*}"
     [[ -z "${EL_MAJOR}" ]] && EL_MAJOR="9"
-    dnf install -y -q curl ca-certificates epel-release "dnf-command(config-manager)" >/dev/null 2>&1 || true
+    dnf install -y -q ca-certificates epel-release "dnf-command(config-manager)" >/dev/null
+    command -v curl >/dev/null 2>&1 || dnf install -y -q --allowerasing curl >/dev/null
     dnf config-manager --set-enabled crb >/dev/null 2>&1 || true
     curl -fsSL "https://rspamd.com/rpm-stable/centos-${EL_MAJOR}/rspamd.repo" -o /etc/yum.repos.d/rspamd.repo
   fi
