@@ -719,12 +719,15 @@ func testUnboundLocalDNS(ctx context.Context) error {
 	resolver := &net.Resolver{
 		PreferGo: true,
 		Dial: func(dCtx context.Context, network, _ string) (net.Conn, error) {
+			if network == "" {
+				network = "udp"
+			}
 			d := &net.Dialer{Timeout: 3 * time.Second}
-			return d.DialContext(dCtx, "udp", unboundListenAddr)
+			return d.DialContext(dCtx, network, unboundListenAddr)
 		},
 	}
 	var lastErr error
-	for attempt := 0; attempt < 3; attempt++ {
+	for attempt := 0; attempt < 8; attempt++ {
 		qCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		addrs, err := resolver.LookupHost(qCtx, "one.one.one.one")
 		cancel()
@@ -732,7 +735,11 @@ func testUnboundLocalDNS(ctx context.Context) error {
 			return nil
 		}
 		lastErr = err
-		time.Sleep(600 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("Unbound arrancó pero no respondió a la prueba DNS local en %s: %v", unboundListenAddr, lastErr)
+		case <-time.After(1 * time.Second):
+		}
 	}
 	return fmt.Errorf("Unbound arrancó pero no respondió a la prueba DNS local en %s: %v", unboundListenAddr, lastErr)
 }
@@ -783,6 +790,13 @@ func applyUnboundModule(ctx context.Context, cfg modules.UnboundConfig) (modules
 			if err := runCmd(ctx, 15*time.Second, "unbound-checkconf"); err != nil {
 				_ = os.Remove(confPath)
 				return modules.UnboundStatus{}, fmt.Errorf("validación unbound-checkconf fallida: %w", err)
+			}
+		}
+
+		// En sistemas RPM recién instalados, asegurar el ancla DNSSEC antes del primer arranque en frío
+		if distro.Detect().IsRPM() && !fileExists("/var/lib/unbound/root.key") {
+			if _, err := exec.LookPath("unbound-anchor"); err == nil {
+				_ = runCmd(ctx, 15*time.Second, "unbound-anchor", "-a", "/var/lib/unbound/root.key")
 			}
 		}
 
