@@ -18,8 +18,35 @@
 </p>
 
 <p align="center">
-  <strong><a href="#español">Español</a></strong> · <strong><a href="#english">English</a></strong>
+  <strong><a href="#capturas-de-pantalla--screenshots">Capturas / Screenshots</a></strong> · <strong><a href="#español">Español</a></strong> · <strong><a href="#english">English</a></strong>
 </p>
+
+---
+
+## Capturas de pantalla / Screenshots
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/vista-noc.png" alt="Vista NOC — Salud del servidor, stack de correo y diagnóstico RBL" /><br />
+      <sub><strong>Vista NOC / NOC View</strong> — Salud del servidor, stack de correo y diagnóstico RBL</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/vista-portal.png" alt="Vista Portal — Navegación lateral clásica y estado en vivo" /><br />
+      <sub><strong>Vista Portal / Portal View</strong> — Navegación lateral clásica y estado en vivo</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/trafico-cuarentena.png" alt="Tráfico de correo, cuarentena y antispam Rspamd" /><br />
+      <sub><strong>Tráfico y Cuarentena / Traffic &amp; Quarantine</strong> — Auditoría de correo y antispam Rspamd</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/ajustes.png" alt="Ajustes del servidor, recarga sin cortes e integraciones" /><br />
+      <sub><strong>Ajustes / Settings</strong> — Parámetros globales, recarga sin cortes, DNS API y webmail</sub>
+    </td>
+  </tr>
+</table>
 
 ---
 
