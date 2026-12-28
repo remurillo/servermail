@@ -7258,8 +7258,15 @@
             }
           });
           if (!rows.length && defEng !== 'none') {
-            const host = document.getElementById('set-hostname').value.trim() || window.location.host;
-            const u = `${window.location.protocol}//${host}${defEng === 'sogo' ? '/SOGo/' : '/webmail/'}`;
+            const pubIP = (document.getElementById('set-ip')?.value || '').trim();
+            const rawHost = (document.getElementById('set-hostname')?.value || '').trim();
+            const browserHost = (window.location.protocol === 'http:' || window.location.protocol === 'https:') &&
+              window.location.hostname !== 'tauri.localhost' && window.location.hostname !== 'localhost'
+              ? window.location.host : '';
+            const isFQDN = rawHost.includes('.') && !rawHost.endsWith('.local') && !rawHost.endsWith('.localhost');
+            const host = pubIP || browserHost || (isFQDN ? rawHost : window.location.host);
+            const proto = (window.location.protocol === 'https:' && browserHost && host === browserHost) ? 'https:' : 'http:';
+            const u = `${proto}//${host}${defEng === 'sogo' ? '/SOGo/' : '/webmail/'}`;
             rows.push(`<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
               <span>URL Webmail (<span class="mono">${escapeHtml(defEng)}</span>): <a href="${u}" target="_blank" rel="noopener" class="mono" style="color:var(--cyan);text-decoration:underline">${escapeHtml(u)}</a></span>
               <a href="${u}" target="_blank" rel="noopener" class="btn success sm" style="text-decoration:none">Abrir ↗</a>
