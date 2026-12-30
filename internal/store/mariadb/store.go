@@ -20,15 +20,30 @@ type Store struct {
 	db *sql.DB
 }
 
+func appendDSNParam(dsn, param string) string {
+	sep := "?"
+	if strings.Contains(dsn, "?") {
+		sep = "&"
+	}
+	if strings.HasSuffix(dsn, "?") || strings.HasSuffix(dsn, "&") {
+		sep = ""
+	}
+	return dsn + sep + param
+}
+
+func normalizeDSN(dsn string) string {
+	if !strings.Contains(dsn, "parseTime=") {
+		dsn = appendDSNParam(dsn, "parseTime=true&multiStatements=true&charset=utf8mb4")
+	}
+	if !strings.Contains(dsn, "clientFoundRows=") {
+		dsn = appendDSNParam(dsn, "clientFoundRows=true")
+	}
+	return dsn
+}
+
 // Open abre un pool de conexiones hacia MariaDB.
 func Open(dsn string) (*Store, error) {
-	if !strings.Contains(dsn, "parseTime=") {
-		sep := "?"
-		if strings.Contains(dsn, "?") {
-			sep = "&"
-		}
-		dsn += sep + "parseTime=true&multiStatements=true&charset=utf8mb4"
-	}
+	dsn = normalizeDSN(dsn)
 	db, err := sql.Open("mysql", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("open mariadb: %w", err)
