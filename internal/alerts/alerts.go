@@ -114,10 +114,10 @@ func Validate(cfg *Config) error {
 	return nil
 }
 
-// Event representa una incidencia detectada o una prueba manual.
+// Event representa una incidencia detectada, una recuperación o una prueba manual.
 type Event struct {
 	Key       string    `json:"key"`
-	Severity  string    `json:"severity"` // critical | warning | info
+	Severity  string    `json:"severity"` // critical | warning | info | resolved
 	Title     string    `json:"title"`
 	Message   string    `json:"message"`
 	Hostname  string    `json:"hostname"`
@@ -190,6 +190,8 @@ func severityIcon(sev string) string {
 	switch strings.ToLower(sev) {
 	case "critical":
 		return "🚨"
+	case "resolved", "ok", "recovery":
+		return "✅"
 	case "info":
 		return "ℹ️"
 	default:

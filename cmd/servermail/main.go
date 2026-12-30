@@ -23,7 +23,7 @@ import (
 	"servermail.es/servermail/internal/store/mariadb"
 )
 
-const cliVersion = "2.2.6"
+const cliVersion = "2.2.7"
 
 func main() {
 	if len(os.Args) < 2 {

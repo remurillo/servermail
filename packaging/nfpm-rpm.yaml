@@ -1,7 +1,7 @@
 name: "servermail-server"
 arch: "amd64"
 platform: "linux"
-version: "2.2.6"
+version: "2.2.7"
 release: "1"
 section: "mail"
 priority: "optional"

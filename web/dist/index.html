@@ -2871,7 +2871,7 @@
       </section>
 
       <footer class="card footer">
-        <span>ServerMail v2.2.6 — Gestión de servidores de correo · Dominios, cuentas, buzones, alias y seguridad desde un único panel.</span>
+        <span>ServerMail v2.2.7 — Gestión de servidores de correo · Dominios, cuentas, buzones, alias y seguridad desde un único panel.</span>
         <span id="agent-footer">Agente: —</span>
       </footer>
     </main>
@@ -8106,9 +8106,12 @@
           hBox.innerHTML = '<div style="font-weight:700;color:var(--text);margin-bottom:4px">Últimas alertas enviadas:</div>' +
             hist.slice(0, 6).map(h => {
               const ev = h.event || {};
+              const sev = String(ev.severity || '').toLowerCase();
+              const sevCls = sev === 'resolved' ? 'ok' : (sev === 'critical' ? 'err' : (sev === 'info' ? 'ok' : 'warn'));
+              const sevTxt = sev === 'resolved' ? 'RECUPERADA' : (sev || 'info').toUpperCase();
               const rTags = (h.results || []).map(r => `<span class="badge ${r.ok ? 'ok' : 'err'}" style="padding:1px 6px;font-size:10px">${escapeHtml(r.channel)}: ${r.ok ? 'OK' : escapeHtml(r.error || 'err')}</span>`).join(' ');
               return `<div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:3px 0;border-bottom:1px solid var(--border)">
-                <span><strong style="color:var(--text)">${escapeHtml(ev.title || '')}</strong> · <span class="mono">${escapeHtml((ev.timestamp || '').slice(0, 19).replace('T', ' '))}</span></span>
+                <span><span class="badge ${sevCls}" style="padding:1px 6px;font-size:10px;margin-right:4px">${escapeHtml(sevTxt)}</span><strong style="color:var(--text)">${escapeHtml(ev.title || '')}</strong> · <span class="mono">${escapeHtml((ev.timestamp || '').slice(0, 19).replace('T', ' '))}</span></span>
                 <span>${rTags}</span>
               </div>`;
             }).join('');
@@ -8173,8 +8176,17 @@
       btn.disabled = true;
       try {
         const res = await api('/api/v1/alerts/check', { method: 'POST' });
-        setSettingsBanner(res.triggered_count > 0 ? 'warn' : 'ok',
-          res.triggered_count > 0 ? (`⚠ Se detectaron y despacharon ${res.triggered_count} alerta(s).`) : '✓ Comprobación completada: sin incidencias activas.');
+        const trig = Number(res.triggered_count || 0);
+        const rsv = Number(res.resolved_count || 0);
+        if (trig > 0 && rsv > 0) {
+          setSettingsBanner('warn', `⚠ ${trig} alerta(s) activa(s) y ${rsv} recuperada(s).`);
+        } else if (trig > 0) {
+          setSettingsBanner('warn', `⚠ Se detectaron y despacharon ${trig} alerta(s).`);
+        } else if (rsv > 0) {
+          setSettingsBanner('ok', `✓ Comprobación completada: ${rsv} alerta(s) recuperada(s).`);
+        } else {
+          setSettingsBanner('ok', '✓ Comprobación completada: sin incidencias activas.');
+        }
         loadAlertsSettings();
       } catch (e) { setSettingsBanner('err', 'Error comprobando: ' + e.message); }
       finally { btn.disabled = false; }

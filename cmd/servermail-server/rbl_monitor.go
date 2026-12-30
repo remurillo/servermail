@@ -154,32 +154,59 @@ func (a *serverApp) startRBLDailyMonitor(ctx context.Context) {
 			return
 		}
 		st := a.runAndStoreServerRBLCheck(ctx)
-		// Si además las alertas externas están activas y la IP aparece listada, notificar
-		if st.Report != nil && st.Report.ListedCount > 0 {
+		// Si además las alertas externas están activas, notificar incidencias o recuperación RBL
+		if st.Report != nil {
 			alCfg := a.loadAlertsConfig(ctx)
 			if alCfg.Enabled && alCfg.AlertOnRBL {
-				var names []string
-				for _, item := range st.Report.Results {
-					if item.Listed {
-						names = append(names, item.List)
-					}
-				}
 				host := a.cfg.ServerHostname
 				if host == "" {
 					host = "servermail"
 				}
-				ev := alerts.Event{
-					Key:      "rbl:" + ip,
-					Severity: "critical",
-					Title:    fmt.Sprintf("IP %s listada en %d RBL", ip, st.Report.ListedCount),
-					Message:  fmt.Sprintf("La IP pública del servidor figura en las listas negras: %s.", strings.Join(names, ", ")),
-					Hostname: host,
-				}
+				now := time.Now().UTC()
 				a.alertsState.mu.Lock()
-				a.alertsState.lastRBLCheck = time.Now()
+				a.alertsState.lastRBLCheck = now
 				a.alertsState.mu.Unlock()
-				res := alerts.NewDispatcher().Send(ctx, alCfg, ev)
-				a.recordAlertHistory(ctx, alerts.HistoryEntry{Event: ev, Results: res})
+				if st.Report.ListedCount > 0 {
+					var names []string
+					for _, item := range st.Report.Results {
+						if item.Listed {
+							names = append(names, item.List)
+						}
+					}
+					ev := alerts.Event{
+						Key:       "rbl:" + ip,
+						Severity:  "critical",
+						Title:     fmt.Sprintf("IP %s listada en %d RBL", ip, st.Report.ListedCount),
+						Message:   fmt.Sprintf("La IP pública del servidor figura en las listas negras: %s.", strings.Join(names, ", ")),
+						Hostname:  host,
+						Timestamp: now,
+					}
+					res := alerts.NewDispatcher().Send(ctx, alCfg, ev)
+					if len(res) > 0 {
+						a.recordAlertHistory(ctx, alerts.HistoryEntry{Event: ev, Results: res})
+						a.markActiveAlert(ctx, activeAlert{
+							Key:       "rbl:" + ip,
+							Kind:      "rbl",
+							Target:    ip,
+							Title:     ev.Title,
+							Severity:  ev.Severity,
+							StartedAt: now,
+						})
+					}
+				} else if prev, resolved := a.resolveActiveAlert(ctx, "rbl:"+ip, ""); resolved {
+					ev := alerts.Event{
+						Key:       "rbl:" + ip,
+						Severity:  "resolved",
+						Title:     fmt.Sprintf("IP %s limpia en listas RBL", ip),
+						Message:   fmt.Sprintf("La IP pública %s ya no figura en ninguna lista negra RBL tras %s.", ip, formatAlertDuration(now.Sub(prev.StartedAt))),
+						Hostname:  host,
+						Timestamp: now,
+					}
+					res := alerts.NewDispatcher().Send(ctx, alCfg, ev)
+					if len(res) > 0 {
+						a.recordAlertHistory(ctx, alerts.HistoryEntry{Event: ev, Results: res})
+					}
+				}
 			}
 		}
 	}

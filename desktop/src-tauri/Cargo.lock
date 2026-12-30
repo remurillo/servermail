@@ -3050,7 +3050,7 @@ dependencies = [
 
 [[package]]
 name = "servermail-desktop"
-version = "2.2.6"
+version = "2.2.7"
 dependencies = [
  "dirs 5.0.1",
  "gtk",

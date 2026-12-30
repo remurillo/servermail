@@ -280,3 +280,66 @@ func TestIsLoopbackHost(t *testing.T) {
 		}
 	}
 }
+
+func TestResolvedSeverityIconAndDispatch(t *testing.T) {
+	if got := severityIcon("resolved"); got != "✅" {
+		t.Fatalf("expected ✅ for resolved severity, got %q", got)
+	}
+
+	var gotTGText string
+	tgSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		gotTGText, _ = body["text"].(string)
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer tgSrv.Close()
+
+	var gotWH map[string]any
+	whSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&gotWH)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer whSrv.Close()
+
+	smtpAddr, smtpCh := startMockSMTPServer(t, nil)
+
+	cfg := DefaultConfig()
+	cfg.Enabled = true
+	cfg.TelegramEnabled = true
+	cfg.TelegramBotToken = "123:ABC"
+	cfg.TelegramChatID = "-100999"
+	cfg.TelegramBaseURL = tgSrv.URL
+	cfg.WebhookEnabled = true
+	cfg.WebhookURL = whSrv.URL
+	cfg.EmailEnabled = true
+	cfg.EmailTo = "admin@ejemplo.com"
+	cfg.SMTPAddr = smtpAddr
+
+	d := NewDispatcher()
+	results := d.Send(context.Background(), cfg, Event{
+		Key:      "service:rspamd",
+		Severity: "resolved",
+		Title:    "Servicio recuperado: rspamd",
+		Message:  "El servicio rspamd vuelve a estar activo ('active') tras 5 min de incidencia.",
+		Hostname: "mail.ejemplo.com",
+	})
+	if len(results) != 3 {
+		t.Fatalf("expected 3 channel results, got %+v", results)
+	}
+	for _, r := range results {
+		if !r.OK {
+			t.Fatalf("expected channel %s OK, got error: %s", r.Channel, r.Error)
+		}
+	}
+	if !strings.HasPrefix(gotTGText, "✅ [ServerMail · mail.ejemplo.com]") {
+		t.Fatalf("unexpected telegram text: %q", gotTGText)
+	}
+	if gotWH["severity"] != "resolved" {
+		t.Fatalf("unexpected webhook severity: %v", gotWH["severity"])
+	}
+	email := <-smtpCh
+	if !strings.Contains(email.data, "Severidad: resolved") || !strings.Contains(email.data, "RESOLVED") {
+		t.Fatalf("unexpected resolved email payload: %q", email.data)
+	}
+}
