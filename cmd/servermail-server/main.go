@@ -534,7 +534,7 @@ func (a *serverApp) handleLogin(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			_, totpOn := a.isTOTPEnabled(r.Context(), mb.Email)
-			mustChange := mb.MustChangePassword || (mb.PasswordExpiresAt != nil && time.Now().UTC().After(*mb.PasswordExpiresAt))
+			mustChange := auth.MailboxMustChangePassword(mb, time.Now().UTC())
 			writeJSON(w, http.StatusOK, map[string]any{
 				"token":                token,
 				"username":             mb.Email,
@@ -556,11 +556,17 @@ func (a *serverApp) handleLogin(w http.ResponseWriter, r *http.Request) {
 
 func (a *serverApp) handleMe(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
 	_, totpOn := a.isTOTPEnabled(r.Context(), claims.Sub)
+	mustChange := claims.MustChangePassword
+	if claims.Role == domain.RoleMailboxUser && a.db != nil {
+		if mb, err := a.db.GetMailbox(r.Context(), claims.Sub); err == nil {
+			mustChange = auth.MailboxMustChangePassword(mb, time.Now().UTC())
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"username":             claims.Sub,
 		"role":                 claims.Role,
 		"managed_domains":      a.allowedDomainsFor(r.Context(), claims),
-		"must_change_password": claims.MustChangePassword,
+		"must_change_password": mustChange,
 		"totp_enabled":         totpOn,
 		"remember_me":          claims.RememberMe,
 		"expires_at":           claims.ExpiresAt,
@@ -658,6 +664,37 @@ func (a *serverApp) handleChangePassword(w http.ResponseWriter, r *http.Request,
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+		return
+	}
+	if claims.Role == domain.RoleMailboxUser {
+		if len(body.NewPassword) < 8 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "la nueva contraseña debe tener al menos 8 caracteres"})
+			return
+		}
+		mb, err := a.db.GetMailbox(r.Context(), claims.Sub)
+		if err != nil || !auth.VerifyPassword(mb.PasswordHash, body.CurrentPassword) {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "contraseña actual incorrecta"})
+			return
+		}
+		newHash, err := auth.HashSSHA512(body.NewPassword)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "hash failed"})
+			return
+		}
+		if err := a.db.UpdateMailboxPassword(r.Context(), mb.Email, newHash); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "update failed"})
+			return
+		}
+		mb.MustChangePassword = false
+		if mb.PasswordExpiresAt != nil && !mb.PasswordExpiresAt.UTC().After(time.Now().UTC()) {
+			mb.PasswordExpiresAt = nil
+		}
+		a.recordAudit(r.Context(), r, claims.Sub, "self.change_password", mb.Email, nil)
+		newToken, _ := a.tokens.IssueMailboxWithOptions(mb, claims.TwoFAVerified, claims.RememberMe)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":    true,
+			"token": newToken,
+		})
 		return
 	}
 	if len(body.NewPassword) < 12 {

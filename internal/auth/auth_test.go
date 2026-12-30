@@ -112,8 +112,46 @@ func TestTokenManagerRBACRoles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("verify mailbox: %v", err)
 	}
-	if mc.Role != domain.RoleMailboxUser || mc.Sub != "ana@ejemplo.com" || len(mc.ManagedDomains) != 1 || mc.ManagedDomains[0] != "ejemplo.com" {
+	if mc.Role != domain.RoleMailboxUser || mc.Sub != "ana@ejemplo.com" || len(mc.ManagedDomains) != 1 || mc.ManagedDomains[0] != "ejemplo.com" || mc.MustChangePassword {
 		t.Fatalf("unexpected mailbox claims: %+v", mc)
+	}
+
+	past := time.Now().UTC().Add(-24 * time.Hour)
+	future := time.Now().UTC().Add(24 * time.Hour)
+	for _, tc := range []struct {
+		name string
+		mb   *domain.Mailbox
+		want bool
+	}{
+		{
+			name: "flag must_change_password",
+			mb:   &domain.Mailbox{Email: "ana@ejemplo.com", Domain: "ejemplo.com", MustChangePassword: true},
+			want: true,
+		},
+		{
+			name: "expired password_expires_at",
+			mb:   &domain.Mailbox{Email: "ana@ejemplo.com", Domain: "ejemplo.com", PasswordExpiresAt: &past},
+			want: true,
+		},
+		{
+			name: "future password_expires_at",
+			mb:   &domain.Mailbox{Email: "ana@ejemplo.com", Domain: "ejemplo.com", PasswordExpiresAt: &future},
+			want: false,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tok, err := tm.IssueMailboxWithOptions(tc.mb, true, false)
+			if err != nil {
+				t.Fatalf("IssueMailboxWithOptions: %v", err)
+			}
+			got, err := tm.Verify(tok)
+			if err != nil {
+				t.Fatalf("Verify: %v", err)
+			}
+			if got.MustChangePassword != tc.want {
+				t.Fatalf("MustChangePassword = %v, want %v", got.MustChangePassword, tc.want)
+			}
+		})
 	}
 
 	chTok, err := tm.Issue2FAChallengeWithRemember("admin", 1, domain.RoleGlobalAdmin, true)

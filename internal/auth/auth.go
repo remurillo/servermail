@@ -256,14 +256,23 @@ func (tm *TokenManager) IssueMailboxWith2FA(mb *domain.Mailbox, twoFAVerified bo
 	return tm.IssueMailboxWithOptions(mb, twoFAVerified, false)
 }
 
+// MailboxMustChangePassword indica si el buzón tiene pendiente cambio obligatorio o contraseña caducada.
+func MailboxMustChangePassword(mb *domain.Mailbox, now time.Time) bool {
+	if mb == nil {
+		return false
+	}
+	return mb.MustChangePassword || (mb.PasswordExpiresAt != nil && now.UTC().After(mb.PasswordExpiresAt.UTC()))
+}
+
 // IssueMailboxWithOptions firma un JWT de buzón con soporte para 2FA y sesión persistente (rememberMe).
 func (tm *TokenManager) IssueMailboxWithOptions(mb *domain.Mailbox, twoFAVerified, rememberMe bool) (string, error) {
 	return tm.issueClaims(Claims{
-		Sub:            mb.Email,
-		Role:           domain.RoleMailboxUser,
-		ManagedDomains: []string{mb.Domain},
-		TwoFAVerified:  twoFAVerified,
-		RememberMe:     rememberMe,
+		Sub:                mb.Email,
+		Role:               domain.RoleMailboxUser,
+		ManagedDomains:     []string{mb.Domain},
+		MustChangePassword: MailboxMustChangePassword(mb, time.Now().UTC()),
+		TwoFAVerified:      twoFAVerified,
+		RememberMe:         rememberMe,
 	}, tm.ttlFor(rememberMe))
 }
 

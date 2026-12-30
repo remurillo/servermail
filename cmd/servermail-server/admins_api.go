@@ -153,10 +153,7 @@ func (a *serverApp) handleAdminByID(w http.ResponseWriter, r *http.Request, clai
 			}
 			target.Active = *body.Active
 		}
-		if err := a.db.UpdateAdmin(r.Context(), target); err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-			return
-		}
+		var newPasswordHash string
 		if body.Password != nil && *body.Password != "" {
 			if len(*body.Password) < 10 {
 				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "la contraseña debe tener al menos 10 caracteres"})
@@ -167,7 +164,14 @@ func (a *serverApp) handleAdminByID(w http.ResponseWriter, r *http.Request, clai
 				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "hash error"})
 				return
 			}
-			if err := a.db.UpdateAdminPassword(r.Context(), target.ID, hash); err != nil {
+			newPasswordHash = hash
+		}
+		if err := a.db.UpdateAdmin(r.Context(), target); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		if newPasswordHash != "" {
+			if err := a.db.UpdateAdminPassword(r.Context(), target.ID, newPasswordHash); err != nil {
 				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 				return
 			}

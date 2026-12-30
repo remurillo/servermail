@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"servermail.es/servermail/internal/agentproto"
 	"servermail.es/servermail/internal/auth"
@@ -90,8 +91,18 @@ func (a *serverApp) handleSelfPassword(w http.ResponseWriter, r *http.Request, c
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
+	m.MustChangePassword = false
+	if m.PasswordExpiresAt != nil && !m.PasswordExpiresAt.UTC().After(time.Now().UTC()) {
+		m.PasswordExpiresAt = nil
+	}
 	a.recordAudit(r.Context(), r, claims.Sub, "self.change_password", m.Email, nil)
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	resp := map[string]any{"ok": true}
+	if a.tokens != nil {
+		if newToken, err := a.tokens.IssueMailboxWithOptions(m, claims.TwoFAVerified, claims.RememberMe); err == nil {
+			resp["token"] = newToken
+		}
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // handleSelfForwarding actualiza el reenvío individual del buzón autenticado.

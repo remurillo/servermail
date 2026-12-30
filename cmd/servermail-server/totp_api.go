@@ -88,19 +88,21 @@ func (a *serverApp) handleLogin2FA(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "cuenta no disponible"})
 			return
 		}
-		_ = a.db.UpdateMailboxLastLogin(r.Context(), mb.Email)
+		_ = a.db.UpdateMailboxLastLoginDetails(r.Context(), mb.Email, time.Now().UTC(), "portal", realClientIP(r))
 		token, err := a.tokens.IssueMailboxWithOptions(mb, true, remember)
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to issue token"})
 			return
 		}
+		mustChange := auth.MailboxMustChangePassword(mb, time.Now().UTC())
 		a.recordAudit(r.Context(), r, mb.Email, "auth.login_2fa", string(domain.RoleMailboxUser), map[string]any{"recovery": usedRecovery, "remember_me": remember})
 		writeJSON(w, http.StatusOK, map[string]any{
 			"token":                    token,
 			"username":                 mb.Email,
 			"role":                     domain.RoleMailboxUser,
 			"managed_domains":          []string{mb.Domain},
-			"must_change_password":     false,
+			"must_change_password":     mustChange,
+			"password_expires_at":      mb.PasswordExpiresAt,
 			"totp_enabled":             true,
 			"remember_me":              remember,
 			"used_recovery_code":       usedRecovery,

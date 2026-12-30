@@ -4340,6 +4340,12 @@
       update2FAButton(Boolean(me.totp_enabled));
       document.getElementById('user-label').textContent = me.username + ' (' + me.role + ')';
       document.getElementById('mcp-banner').classList.toggle('hidden', !me.must_change_password);
+      const mcpNewPw = document.getElementById('new-pw');
+      if (mcpNewPw) {
+        const minLen = me.role === 'mailbox_user' ? 8 : 12;
+        mcpNewPw.minLength = minLen;
+        mcpNewPw.placeholder = 'Nueva contraseña (mín. ' + minLen + ')';
+      }
       await loadHealth();
 
       if (me.role === 'mailbox_user') {
@@ -6584,13 +6590,15 @@
     document.getElementById('self-pw-form').addEventListener('submit', async (ev) => {
       ev.preventDefault();
       try {
-        await api('/api/v1/self/password', {
+        const res = await api('/api/v1/self/password', {
           method: 'POST',
           body: JSON.stringify({
             current_password: document.getElementById('self-cur-pw').value,
             new_password: document.getElementById('self-new-pw').value,
           }),
         });
+        if (res && res.token) localStorage.setItem(TOKEN_KEY, res.token);
+        document.getElementById('mcp-banner').classList.add('hidden');
         document.getElementById('self-pw-form').reset();
         setBanner('self-banner', 'ok', '✓ Contraseña actualizada correctamente.');
       } catch (e) { setBanner('self-banner', 'err', e.message); }

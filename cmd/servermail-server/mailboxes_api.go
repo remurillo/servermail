@@ -303,10 +303,7 @@ func (a *serverApp) handleDomainMailboxes(w http.ResponseWriter, r *http.Request
 		if body.Active != nil {
 			m.Active = *body.Active
 		}
-		if err := a.db.UpdateMailbox(r.Context(), m); err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-			return
-		}
+		var newPasswordHash string
 		if body.Password != nil && *body.Password != "" {
 			if len(*body.Password) < 8 {
 				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "la contraseña debe tener al menos 8 caracteres"})
@@ -317,10 +314,20 @@ func (a *serverApp) handleDomainMailboxes(w http.ResponseWriter, r *http.Request
 				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "hash error"})
 				return
 			}
-			if err := a.db.UpdateMailboxPassword(r.Context(), m.Email, hash); err != nil {
+			newPasswordHash = hash
+			if body.MustChangePassword == nil {
+				m.MustChangePassword = false
+			}
+		}
+		if newPasswordHash != "" {
+			if err := a.db.UpdateMailboxPassword(r.Context(), m.Email, newPasswordHash); err != nil {
 				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 				return
 			}
+		}
+		if err := a.db.UpdateMailbox(r.Context(), m); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
 		}
 		if body.Forwarding != nil {
 			if err := a.db.SetMailboxForwarding(r.Context(), m.Email, m.Domain, body.Forwarding.Destinations, body.Forwarding.KeepLocalCopy); err != nil {

@@ -68,7 +68,7 @@ func (a *serverApp) handleDomainAliasDomains(w http.ResponseWriter, r *http.Requ
 	}
 	aliasDom, _ := url.PathUnescape(subParts[1])
 	aliasDom = strings.ToLower(strings.TrimSpace(aliasDom))
-	if err := a.db.DeleteAliasDomain(r.Context(), aliasDom); err != nil {
+	if err := a.db.DeleteAliasDomain(r.Context(), d.Domain, aliasDom); err != nil {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
 		return
 	}
@@ -153,7 +153,7 @@ func (a *serverApp) handleDomainBCC(w http.ResponseWriter, r *http.Request, clai
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "id BCC inválido"})
 		return
 	}
-	if err := a.db.DeleteBCCRule(r.Context(), id); err != nil {
+	if err := a.db.DeleteBCCRule(r.Context(), d.Domain, id); err != nil {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
 		return
 	}

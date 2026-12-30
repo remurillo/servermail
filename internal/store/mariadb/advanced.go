@@ -364,8 +364,16 @@ func (s *Store) CreateAliasDomain(ctx context.Context, ad *domain.AliasDomain) e
 	return err
 }
 
-func (s *Store) DeleteAliasDomain(ctx context.Context, aliasDomain string) error {
-	res, err := s.db.ExecContext(ctx, `DELETE FROM alias_domains WHERE alias_domain = ?`, aliasDomain)
+func (s *Store) DeleteAliasDomain(ctx context.Context, targetDomain, aliasDomain string) error {
+	var (
+		res sql.Result
+		err error
+	)
+	if strings.TrimSpace(targetDomain) != "" {
+		res, err = s.db.ExecContext(ctx, `DELETE FROM alias_domains WHERE alias_domain = ? AND target_domain = ?`, aliasDomain, targetDomain)
+	} else {
+		res, err = s.db.ExecContext(ctx, `DELETE FROM alias_domains WHERE alias_domain = ?`, aliasDomain)
+	}
 	if err != nil {
 		return err
 	}
@@ -413,8 +421,16 @@ func (s *Store) CreateBCCRule(ctx context.Context, r *domain.BCCRule) error {
 	return nil
 }
 
-func (s *Store) DeleteBCCRule(ctx context.Context, id uint64) error {
-	res, err := s.db.ExecContext(ctx, `DELETE FROM bcc_maps WHERE id = ?`, id)
+func (s *Store) DeleteBCCRule(ctx context.Context, domainName string, id uint64) error {
+	var (
+		res sql.Result
+		err error
+	)
+	if strings.TrimSpace(domainName) != "" {
+		res, err = s.db.ExecContext(ctx, `DELETE FROM bcc_maps WHERE id = ? AND (source_address = ? OR source_address LIKE ?)`, id, domainName, "%@"+domainName)
+	} else {
+		res, err = s.db.ExecContext(ctx, `DELETE FROM bcc_maps WHERE id = ?`, id)
+	}
 	if err != nil {
 		return err
 	}

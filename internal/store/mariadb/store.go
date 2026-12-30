@@ -493,7 +493,15 @@ func (s *Store) UpdateMailbox(ctx context.Context, m *domain.Mailbox) error {
 }
 
 func (s *Store) UpdateMailboxPassword(ctx context.Context, email, passwordHash string) error {
-	res, err := s.db.ExecContext(ctx, `UPDATE mailboxes SET password_hash = ?, must_change_password = 0 WHERE email = ?`, passwordHash, email)
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE mailboxes
+		SET password_hash = ?,
+		    must_change_password = 0,
+		    password_expires_at = CASE
+		        WHEN password_expires_at IS NOT NULL AND password_expires_at <= UTC_TIMESTAMP() THEN NULL
+		        ELSE password_expires_at
+		    END
+		WHERE email = ?`, passwordHash, email)
 	if err != nil {
 		return err
 	}

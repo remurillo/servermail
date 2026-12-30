@@ -57,14 +57,14 @@ type AliasStore interface {
 type AliasDomainStore interface {
 	ListAliasDomains(ctx context.Context, targetDomain string) ([]domain.AliasDomain, error)
 	CreateAliasDomain(ctx context.Context, ad *domain.AliasDomain) error
-	DeleteAliasDomain(ctx context.Context, aliasDomain string) error
+	DeleteAliasDomain(ctx context.Context, targetDomain, aliasDomain string) error
 }
 
 // BCCStore abstrae reglas sender_bcc y recipient_bcc por dominio o usuario.
 type BCCStore interface {
 	ListBCCRules(ctx context.Context, domainName string) ([]domain.BCCRule, error)
 	CreateBCCRule(ctx context.Context, r *domain.BCCRule) error
-	DeleteBCCRule(ctx context.Context, id uint64) error
+	DeleteBCCRule(ctx context.Context, domainName string, id uint64) error
 }
 
 // AccessListStore abstrae whitelists y blacklists (global, dominio y usuario).
