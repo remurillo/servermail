@@ -183,3 +183,27 @@ Ubicada en [desktop/](../desktop/README.md):
 - Guarda perfiles y sesiones en `~/.config/servermail-desktop/servers.json` (`chmod 600`).
 - Usa un puente HTTP/HTTPS nativo en Rust (`reqwest`) sin problemas de CORS, funcionando tanto por `https://mail.tudominio.com` como por `http://IP_VPS`.
 - Comparte el 100% de las pantallas del panel web sincronizándose con `make sync-desktop`.
+
+---
+
+## 11. Actualizaciones del sistema y resolución de problemas
+
+### Cómo funcionan las actualizaciones desde el panel (v2.2.9+)
+Desde **Resumen → Salud del Servidor** (en el panel web o en ServerMail Desktop), el botón **Aplicar actualizaciones** ejecuta `apt-get upgrade` (Debian/Ubuntu) o `dnf upgrade` (Fedora/AlmaLinux) dentro de una unidad transitoria independiente de systemd (`systemd-run --unit=servermail-system-update`).
+
+- Si la actualización incluye una nueva versión de `servermail-server`, los servicios (`servermail-agent`, `servermail-server` y `nginx`) se reinician de forma segura sin interrumpir al gestor de paquetes.
+- El panel muestra la salida en vivo, tolera el breve corte durante el reinicio (*«Reiniciando servicios de ServerMail… reconectando automáticamente…»*) y al finalizar valida automáticamente la sintaxis de Postfix, Dovecot, Rspamd y Nginx.
+- Si tu servidor aún corre **v2.2.8 o anterior**, realiza ese primer salto a `v2.2.9` por SSH (`apt update && apt upgrade -y` o `dnf upgrade -y`). A partir de `v2.2.9` todas las auto-actualizaciones desde el panel son seguras.
+
+### Solución si `dpkg` quedó interrumpido al actualizar desde `<= v2.2.8`
+Si al actualizar `servermail-server` desde el panel/Desktop en una versión `<= v2.2.8` apareció un error de conexión y `apt` indica `E: dpkg was interrupted, you must manually run 'dpkg --configure -a'`:
+
+```bash
+# Debian / Ubuntu
+DEBIAN_FRONTEND=noninteractive dpkg --configure -a
+apt-get check
+apt update && apt upgrade -y
+
+# AlmaLinux / Fedora
+dnf upgrade -y && rpm -q servermail-server
+```

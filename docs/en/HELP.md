@@ -178,3 +178,27 @@ See [DESKTOP.md](DESKTOP.md):
 - Stores server profiles and sessions in `~/.config/servermail-desktop/servers.json` (`chmod 600`).
 - Uses a native Rust HTTP/HTTPS bridge (`reqwest`) with no CORS issues, working over both `https://mail.yourdomain.com` and `http://VPS_IP`.
 - Shares 100% of the web console UI via `make sync-desktop`.
+
+---
+
+## 11. System Updates & Troubleshooting
+
+### How updates from the panel work (v2.2.9+)
+From **Overview → Server Health** (web console or ServerMail Desktop), the **Apply updates** button launches `apt-get upgrade` (Debian/Ubuntu) or `dnf upgrade` (Fedora/AlmaLinux) inside an independent systemd transient unit (`systemd-run --unit=servermail-system-update`).
+
+- When an update includes a new `servermail-server` release, `servermail-agent`, `servermail-server`, and `nginx` restart safely without interrupting the package manager.
+- The console streams live output, automatically reconnects through the brief service restart, and runs post-update configuration checks for Postfix, Dovecot, Rspamd, and Nginx.
+- If a server is still on **v2.2.8 or earlier**, perform that initial upgrade to `v2.2.9` over SSH (`apt update && apt upgrade -y` or `dnf upgrade -y`). From `v2.2.9` onward, 1-click self-updates from the web panel and Desktop app are fully resilient.
+
+### Recovery if `dpkg` was interrupted on `<= v2.2.8`
+If upgrading `servermail-server` from the panel/Desktop on `<= v2.2.8` showed a connection error and `apt` reports `E: dpkg was interrupted, you must manually run 'dpkg --configure -a'`, run over SSH as `root`:
+
+```bash
+# Debian / Ubuntu
+DEBIAN_FRONTEND=noninteractive dpkg --configure -a
+apt-get check
+apt update && apt upgrade -y
+
+# AlmaLinux / Fedora
+dnf upgrade -y && rpm -q servermail-server
+```
