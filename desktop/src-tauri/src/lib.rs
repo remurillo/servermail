@@ -527,7 +527,8 @@ async fn api_request(
     let full_url = format!("{clean_base}{clean_path}");
 
     let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(125))
+        .connect_timeout(Duration::from_secs(15))
+        .timeout(Duration::from_secs(360))
         .danger_accept_invalid_certs(insecure_tls.unwrap_or(false))
         .build()
         .map_err(|e| format!("http client: {e}"))?;

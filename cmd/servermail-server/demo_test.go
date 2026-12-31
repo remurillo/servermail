@@ -11,6 +11,7 @@ func TestIsDemoMutationAllowed(t *testing.T) {
 		path   string
 	}{
 		{http.MethodGet, "/api/v1/system/metrics"},
+		{http.MethodGet, "/api/v1/system/updates/status"},
 		{http.MethodGet, "/api/v1/security/shield"},
 		{http.MethodPost, "/api/v1/auth/demo-login"},
 		{http.MethodPost, "/api/v1/auth/refresh"},

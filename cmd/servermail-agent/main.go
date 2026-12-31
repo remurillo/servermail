@@ -36,7 +36,7 @@ import (
 	"servermail.es/servermail/internal/webmail"
 )
 
-const version = "2.2.8"
+const version = "2.2.9"
 
 var managedServices = []string{
 	"postfix",
@@ -144,6 +144,13 @@ func handleRequest(ctx context.Context, req agentproto.Request) agentproto.Respo
 
 	case agentproto.ActionSystemUpdatesApply:
 		res, err := applySystemUpdates(ctx)
+		if err != nil {
+			return errResp(err.Error())
+		}
+		return okJSON(res)
+
+	case agentproto.ActionSystemUpdatesStatus:
+		res, err := getSystemUpdatesStatus(ctx)
 		if err != nil {
 			return errResp(err.Error())
 		}

@@ -24,9 +24,10 @@ const (
 	ActionServiceReload      Action = "service.reload"
 	ActionServiceRestart     Action = "service.restart"
 	ActionServiceToggle      Action = "service.toggle"
-	ActionSystemMetrics      Action = "system.metrics"
-	ActionSystemUpdatesApply Action = "system.updates_apply"
-	ActionSystemConfigCheck  Action = "system.config_check"
+	ActionSystemMetrics       Action = "system.metrics"
+	ActionSystemUpdatesApply  Action = "system.updates_apply"
+	ActionSystemUpdatesStatus Action = "system.updates_status"
+	ActionSystemConfigCheck   Action = "system.config_check"
 	ActionSystemReboot       Action = "system.reboot"
 	ActionDNSVerify          Action = "dns.verify"
 	ActionMailQueueList      Action = "mailq.list"
@@ -110,14 +111,22 @@ type ServiceRestartPayload struct {
 	Service string `json:"service"` // postfix, dovecot, rspamd, redis-server, nginx, mariadb, fail2ban, sogo, memcached
 }
 
-// SystemUpdatesApplyResult devuelve el resumen tras aplicar actualizaciones del sistema
-// junto con la validación automática de sintaxis de Postfix, Dovecot, Rspamd y Nginx.
+// SystemUpdatesApplyResult devuelve el estado o resumen tras lanzar/completar actualizaciones
+// del sistema junto con la validación automática de sintaxis de Postfix, Dovecot, Rspamd y Nginx.
 type SystemUpdatesApplyResult struct {
-	OK            bool                            `json:"ok"`
-	Output        string                          `json:"output"`
-	ConfigOK      bool                            `json:"config_ok"`
-	ConfigChecks  []syshealth.ConfigCheckResult   `json:"config_checks,omitempty"`
-	StackVersions []syshealth.StackServiceVersion `json:"stack_versions,omitempty"`
+	OK             bool                            `json:"ok"`
+	Async          bool                            `json:"async,omitempty"`
+	JobID          string                          `json:"job_id,omitempty"`
+	State          string                          `json:"state,omitempty"` // idle | running | done | error
+	PackageManager string                          `json:"package_manager,omitempty"`
+	StartedAt      string                          `json:"started_at,omitempty"`
+	FinishedAt     string                          `json:"finished_at,omitempty"`
+	ExitCode       int                             `json:"exit_code,omitempty"`
+	Error          string                          `json:"error,omitempty"`
+	Output         string                          `json:"output"`
+	ConfigOK       bool                            `json:"config_ok"`
+	ConfigChecks   []syshealth.ConfigCheckResult   `json:"config_checks,omitempty"`
+	StackVersions  []syshealth.StackServiceVersion `json:"stack_versions,omitempty"`
 }
 
 // SystemConfigCheckResult devuelve el diagnóstico bajo demanda de sintaxis y versiones del stack.

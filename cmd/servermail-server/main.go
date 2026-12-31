@@ -30,7 +30,7 @@ import (
 	"servermail.es/servermail/web"
 )
 
-const version = "2.2.8"
+const version = "2.2.9"
 
 type serverApp struct {
 	configPath  string
@@ -40,7 +40,9 @@ type serverApp struct {
 	tokens      *auth.TokenManager
 	shieldMu    sync.RWMutex
 	shieldCfg   shield.Config
-	alertsState *alertState
+	alertsState     *alertState
+	updatesNotifyMu sync.Mutex
+	updatesNotified map[string]bool
 }
 
 func main() {
@@ -113,8 +115,9 @@ func main() {
 		db:          dbStore,
 		agentClient: agentproto.NewClient(cfg.AgentSocket, 15*time.Second),
 		tokens:      auth.NewTokenManager(cfg.JWTSecret, 12*time.Hour),
-		shieldCfg:   shield.DefaultConfig(),
-		alertsState: newAlertState(),
+		shieldCfg:       shield.DefaultConfig(),
+		alertsState:     newAlertState(),
+		updatesNotified: make(map[string]bool),
 	}
 	app.reloadShieldState()
 
@@ -148,6 +151,7 @@ func main() {
 	mux.HandleFunc("/api/v1/system/metrics", app.requireAdmin(app.handleSystemMetrics))
 	mux.HandleFunc("/api/v1/system/config-check", app.requireAdmin(app.handleSystemConfigCheck))
 	mux.HandleFunc("/api/v1/system/updates/apply", app.requireGlobalAdmin(app.handleSystemUpdatesApply))
+	mux.HandleFunc("/api/v1/system/updates/status", app.requireGlobalAdmin(app.handleSystemUpdatesStatus))
 	mux.HandleFunc("/api/v1/system/reboot", app.requireGlobalAdmin(app.handleSystemReboot))
 	mux.HandleFunc("/api/v1/alerts", app.requireGlobalAdmin(app.handleAlerts))
 	mux.HandleFunc("/api/v1/alerts/", app.requireGlobalAdmin(app.handleAlerts))

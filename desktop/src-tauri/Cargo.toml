@@ -1,6 +1,6 @@
 [package]
 name = "servermail-desktop"
-version = "2.2.8"
+version = "2.2.9"
 description = "ServerMail Desktop — Gestión de servidores de correo"
 authors = ["Robert Eduardo Murillo Orellana"]
 license = "AGPL-3.0-only"

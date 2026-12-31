@@ -72,7 +72,7 @@ func (s *Server) Serve(ctx context.Context) error {
 
 func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(180 * time.Second))
+	_ = conn.SetDeadline(time.Now().Add(360 * time.Second))
 
 	scanner := bufio.NewScanner(conn)
 	// Límite generoso para importar claves o recibir listados, evitando abuso de memoria.

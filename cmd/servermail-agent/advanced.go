@@ -24,7 +24,6 @@ import (
 	"servermail.es/servermail/internal/quarantine"
 	"servermail.es/servermail/internal/rspamdpolicy"
 	"servermail.es/servermail/internal/sysconfig"
-	"servermail.es/servermail/internal/syshealth"
 	"servermail.es/servermail/internal/webmail"
 )
 
@@ -1255,53 +1254,4 @@ func applyMultiLDAPConfig(ctx context.Context, mc ldapcfg.MultiConfig) error {
 		return fmt.Errorf("recargando Dovecot/Postfix tras aplicar LDAP: %w", err)
 	}
 	return nil
-}
-
-func applySystemUpdates(ctx context.Context) (agentproto.SystemUpdatesApplyResult, error) {
-	pm := distro.PackageManager()
-	if pm == "" {
-		return agentproto.SystemUpdatesApplyResult{}, fmt.Errorf("no se encontró apt-get ni dnf/yum en este sistema")
-	}
-	cmdCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
-	defer cancel()
-	var cmd *exec.Cmd
-	if pm == "apt-get" {
-		cmd = exec.CommandContext(cmdCtx, "bash", "-c", "apt-get update -qq && apt-get upgrade -y -o Dpkg::Options::='--force-confold'")
-		cmd.Env = append(os.Environ(), "DEBIAN_FRONTEND=noninteractive")
-	} else {
-		cmd = exec.CommandContext(cmdCtx, pm, "upgrade", "-y")
-	}
-	out, err := cmd.CombinedOutput()
-	text := strings.TrimSpace(string(out))
-	if len(text) > 4000 {
-		text = text[len(text)-4000:]
-	}
-	if err != nil {
-		return agentproto.SystemUpdatesApplyResult{OK: false, Output: text}, fmt.Errorf("%s upgrade failed: %v", pm, err)
-	}
-
-	// Validación automática post-actualización: detecta al instante si una nueva versión
-	// de Postfix, Dovecot, Rspamd o Nginx rompió la sintaxis de configuración.
-	syshealth.InvalidateStackVersionsCache()
-	checks, allOK := syshealth.RunStackConfigChecks(ctx)
-	vers := syshealth.CollectStackVersionsFresh(ctx)
-	if len(checks) > 0 {
-		var sb strings.Builder
-		sb.WriteString("\n\n--- Validación de configuración post-actualización ---\n")
-		for _, c := range checks {
-			status := "OK"
-			if !c.OK {
-				status = "ERROR"
-			}
-			fmt.Fprintf(&sb, "[%s] %s: %s\n", status, c.Service, c.Detail)
-		}
-		text += sb.String()
-	}
-	return agentproto.SystemUpdatesApplyResult{
-		OK:            true,
-		Output:        text,
-		ConfigOK:      allOK,
-		ConfigChecks:  checks,
-		StackVersions: vers,
-	}, nil
 }

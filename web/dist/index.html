@@ -2871,7 +2871,7 @@
       </section>
 
       <footer class="card footer">
-        <span>ServerMail v2.2.8 — Gestión de servidores de correo · Dominios, cuentas, buzones, alias y seguridad desde un único panel.</span>
+        <span>ServerMail v2.2.9 — Gestión de servidores de correo · Dominios, cuentas, buzones, alias y seguridad desde un único panel.</span>
         <span id="agent-footer">Agente: —</span>
       </footer>
     </main>
@@ -9010,10 +9010,57 @@
       }
     });
 
+    function isTransientUpdatePollError(err) {
+      const msg = String(err && err.message ? err.message : err || '').toLowerCase();
+      return (
+        msg.includes('failed to fetch') ||
+        msg.includes('networkerror') ||
+        msg.includes('load failed') ||
+        msg.includes('conexión con') ||
+        msg.includes('error sending request') ||
+        msg.includes('connection refused') ||
+        msg.includes('connection reset') ||
+        msg.includes('broken pipe') ||
+        msg.includes('unexpected eof') ||
+        msg.includes('eof') ||
+        msg.includes('http 502') ||
+        msg.includes('http 503') ||
+        msg.includes('http 504') ||
+        msg.includes('bad gateway') ||
+        msg.includes('service unavailable') ||
+        msg.includes('gateway timeout') ||
+        msg.includes('dial agent socket') ||
+        msg.includes('empty response from agent') ||
+        msg.includes('read response:')
+      );
+    }
+
+    function renderSystemUpdateCompletion(res, outBox) {
+      if (outBox) {
+        outBox.textContent = res.output || (res.ok === false ? (res.error || 'Error aplicando actualizaciones.') : 'Actualización completada.');
+        outBox.classList.remove('hidden');
+        outBox.scrollTop = outBox.scrollHeight;
+      }
+      if (Array.isArray(res.config_checks) && res.config_checks.length) {
+        renderStackConfigChecks(res.config_checks);
+      }
+      if (res.ok === false || res.state === 'error') {
+        setBanner('overview-banner', 'err', 'Error aplicando actualizaciones: ' + (res.error || 'revisa la salida del gestor de paquetes.'));
+      } else if (res.config_ok === false) {
+        setBanner('overview-banner', 'err', '⚠ Actualizaciones aplicadas, pero falló la validación de configuración de algún servicio. Revisa la salida.');
+      } else {
+        setBanner('overview-banner', 'ok', '✓ Actualizaciones aplicadas y configuraciones validadas correctamente.');
+      }
+    }
+
     document.getElementById('btn-apply-updates')?.addEventListener('click', async () => {
+      const titleText = document.getElementById('health-upd-title')?.textContent || '';
+      const isDNF = titleText.includes('DNF');
+      const cmdDesc = isDNF ? 'dnf upgrade -y' : 'apt-get update && apt-get upgrade -y';
       const ok = await smConfirm({
         title: 'Aplicar actualizaciones del sistema',
-        message: '¿Ejecutar apt-get update && apt-get upgrade -y en el servidor ahora?',
+        message: `¿Ejecutar ${cmdDesc} en el servidor ahora?`,
+        details: 'Si hay una nueva versión de ServerMail, los servicios se reiniciarán automáticamente sin interrumpir el proceso.',
         tone: 'info',
         confirmLabel: 'Actualizar ahora',
       });
@@ -9022,19 +9069,61 @@
       const outBox = document.getElementById('health-upd-output');
       btn.disabled = true;
       btn.innerHTML = '<span class="spinner"></span> Actualizando paquetes…';
-      setBanner('overview-banner', 'info', 'Aplicando actualizaciones del sistema con apt-get upgrade (puede tardar 1–2 min)…');
+      setBanner('overview-banner', 'info', `Aplicando actualizaciones del sistema con ${isDNF ? 'dnf upgrade' : 'apt-get upgrade'} (puede tardar 1–2 min)…`);
       try {
-        const res = await api('/api/v1/system/updates/apply', { method: 'POST' });
-        outBox.textContent = res.output || 'Actualización completada.';
-        outBox.classList.remove('hidden');
-        if (Array.isArray(res.config_checks) && res.config_checks.length) {
-          renderStackConfigChecks(res.config_checks);
+        const startRes = await api('/api/v1/system/updates/apply', { method: 'POST' });
+        if (!startRes || (!startRes.async && startRes.state !== 'running')) {
+          // Compatibilidad con servidores ServerMail <= 2.2.8 (respuesta síncrona)
+          renderSystemUpdateCompletion(startRes || {}, outBox);
+          await loadDashboard();
+          return;
         }
-        if (res.config_ok === false) {
-          setBanner('overview-banner', 'err', '⚠ Actualizaciones aplicadas, pero falló la validación de configuración de algún servicio. Revisa la salida.');
-        } else {
-          setBanner('overview-banner', 'ok', '✓ Actualizaciones aplicadas y configuraciones validadas correctamente.');
+
+        if (outBox) {
+          outBox.textContent = startRes.output || 'Iniciando actualización del sistema en segundo plano…';
+          outBox.classList.remove('hidden');
         }
+
+        const startedAt = Date.now();
+        const maxDurationMs = 15 * 60 * 1000;
+        let transientSince = 0;
+        const maxTransientMs = 120 * 1000;
+        let finalRes = null;
+
+        while (Date.now() - startedAt < maxDurationMs) {
+          await new Promise(r => setTimeout(r, transientSince ? 3000 : 2500));
+          try {
+            const st = await api('/api/v1/system/updates/status');
+            transientSince = 0;
+            if (st && st.output && outBox) {
+              outBox.textContent = st.output;
+              outBox.classList.remove('hidden');
+              outBox.scrollTop = outBox.scrollHeight;
+            }
+            if (!st || st.state === 'running') {
+              setBanner('overview-banner', 'info', `Actualizando paquetes del sistema con ${isDNF ? 'dnf upgrade' : 'apt-get upgrade'}…`);
+              continue;
+            }
+            finalRes = st;
+            break;
+          } catch (pollErr) {
+            if (isTransientUpdatePollError(pollErr)) {
+              if (!transientSince) transientSince = Date.now();
+              if (Date.now() - transientSince > maxTransientMs) {
+                throw new Error('Se perdió la conexión con el servidor durante más de 2 minutos tras reiniciar servicios: ' + pollErr.message);
+              }
+              setBanner('overview-banner', 'info', 'Reiniciando servicios de ServerMail tras actualizar… reconectando automáticamente…');
+              continue;
+            }
+            throw pollErr;
+          }
+        }
+
+        if (!finalRes) {
+          throw new Error('Tiempo de espera agotado esperando la finalización de las actualizaciones.');
+        }
+
+        renderSystemUpdateCompletion(finalRes, outBox);
         await loadDashboard();
       } catch (e) {
         setBanner('overview-banner', 'err', 'Error aplicando actualizaciones: ' + e.message);
